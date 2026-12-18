@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Source Files">
+      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
+      <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+    </Filter>
+    <Filter Include="Header Files">
+      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
+      <Extensions>h;hh;hpp;hxx;h++;hm;inl;inc;ipp;xsd</Extensions>
+    </Filter>
+    <Filter Include="Resource Files">
+      <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
+      <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
+    </Filter>
+    <Filter Include="Header Files\_KLS_AOE_Includes">
+      <UniqueIdentifier>{975ac567-9157-4516-9433-33ace023cf1e}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source Files\_KLS_AOE_Source">
+      <UniqueIdentifier>{a306a720-3a82-4913-90ce-b6c20cc2ca92}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Header Files\App and Levels">
+      <UniqueIdentifier>{baf27abf-6638-45ef-921c-18d6822c08b3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source Files\App and Levels">
+      <UniqueIdentifier>{e5313b2b-4bc8-438a-ac40-e1afe5e1c1d6}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="KLS_AOE_Interaction.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandSystem.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE.cpp">
+      <Filter>Source Files\App and Levels</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOEApp.cpp">
+      <Filter>Source Files\App and Levels</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_PerformanceTest.cpp">
+      <Filter>Source Files\App and Levels</Filter>
+    </ClCompile>
+    <ClCompile Include="Level_MainMenu.cpp">
+      <Filter>Source Files\App and Levels</Filter>
+    </ClCompile>
+    <ClCompile Include="Level_Test_Foundation.cpp">
+      <Filter>Source Files\App and Levels</Filter>
+    </ClCompile>
+    <ClCompile Include="test1.cpp">
+      <Filter>Source Files\App and Levels</Filter>
+    </ClCompile>
+    <ClCompile Include="test2.cpp">
+      <Filter>Source Files\App and Levels</Filter>
+    </ClCompile>
+    <ClCompile Include="test3.cpp">
+      <Filter>Source Files\App and Levels</Filter>
+    </ClCompile>
+    <ClCompile Include="test4.cpp">
+      <Filter>Source Files\App and Levels</Filter>
+    </ClCompile>
+    <ClCompile Include="test5.cpp">
+      <Filter>Source Files\App and Levels</Filter>
+    </ClCompile>
+    <ClCompile Include="test6.cpp">
+      <Filter>Source Files\App and Levels</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_GameDatabase.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_Formation.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="Level_Game.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="Level_Game_GUI.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="Level_Game_Events.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="Level_Game_Creation.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_TerrainMeshBuilder.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_WorldQuery.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="KLS_AOE_CommandSystem.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_ECS.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_IDs.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_Interaction.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOEApp.h">
+      <Filter>Header Files\App and Levels</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_Level_Game_Types.h">
+      <Filter>Header Files\App and Levels</Filter>
+    </ClInclude>
+    <ClInclude Include="Level_MainMenu.h">
+      <Filter>Header Files\App and Levels</Filter>
+    </ClInclude>
+    <ClInclude Include="Level_Test_Foundation.h">
+      <Filter>Header Files\App and Levels</Filter>
+    </ClInclude>
+    <ClInclude Include="tests.h">
+      <Filter>Header Files\App and Levels</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_Formation.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="Level_Game.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_DataDefinitions.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_GameDatabase.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_TerrainMeshBuilder.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_Registry.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_WorldQuery.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>

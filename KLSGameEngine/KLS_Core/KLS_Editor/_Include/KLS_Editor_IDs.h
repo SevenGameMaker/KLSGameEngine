@@ -1,0 +1,8 @@
+#pragma once
+
+#define KLS_ID_EDITOR 2
+
+#define KLS_ID_PANE_LEVELINFO		0
+#define KLS_ID_PANE_ASSETBROWSER	1
+#define KLS_ID_PANE_SCENEHIERARCHY	2
+#define KLS_ID_PANE_COMPONENTS		3

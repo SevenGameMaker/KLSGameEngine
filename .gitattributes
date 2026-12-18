@@ -1,0 +1,42 @@
+
+# Default: normalize text files to LF in the repository.
+* text=auto eol=lf
+
+# Windows scripts and project files.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# C/C++ source and headers.
+*.c text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+*.hpp text eol=lf
+*.inl text eol=lf
+
+# Build and configuration files.
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+*.vcxproj text eol=lf
+*.filters text eol=lf
+*.sln text eol=lf
+
+# Documentation and text assets.
+*.md text eol=lf
+*.txt text eol=lf
+*.hlsl text eol=lf
+*.vert text eol=lf
+*.frag text eol=lf
+*.kshader text eol=lf
+
+# Binary files: never modify line endings.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.bmp binary
+*.ico binary
+*.pptx binary
+*.spv binary
+*.lib binary
+*.dll binary
+*.exe binary
