@@ -1,0 +1,5 @@
+version=1
+language=hlsl
+include_dir=.
+stage=vertex|DebugBounds.hlsl|VSMain
+stage=fragment|DebugBounds.hlsl|PSMain

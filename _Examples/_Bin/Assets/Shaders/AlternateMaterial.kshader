@@ -1,0 +1,6 @@
+version=1
+language=hlsl
+include_dir=Includes
+define=KLS_SAMPLE_SHADER=1
+stage=vertex|AlternateMaterial.hlsl|VSMain
+stage=fragment|AlternateMaterial.hlsl|PSMain

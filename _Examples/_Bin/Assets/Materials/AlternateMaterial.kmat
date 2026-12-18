@@ -1,0 +1,6 @@
+version=2
+shader=a375952b27d54e4a8a1d2696c0bb2561
+parameter=baseColor|float4|1,1,1,1
+parameter=roughness|float|0.5
+parameter=useTexture|bool|true
+texture=albedo|0|0|ec866bf78cd0cd8972349204c23f0393

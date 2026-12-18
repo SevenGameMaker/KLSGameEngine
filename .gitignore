@@ -55,7 +55,20 @@ cmake-build-*/
 # Application output
 # =============================================================================
 
-/_Examples/_Bin/
+# Ignore everything in the example binary directory by default.
+/_Examples/_Bin/*
+
+# Include all runtime assets and their contents.
+!/_Examples/_Bin/Assets/
+!/_Examples/_Bin/Assets/**
+
+# Include required runtime DLLs and data files.
+!/_Examples/_Bin/assimp-vc145-mt.dll
+!/_Examples/_Bin/assimp-vc145-mtd.dll
+!/_Examples/_Bin/flecs.dll
+!/_Examples/_Bin/KLS_ImGui.ini
+!/_Examples/_Bin/test_world.kls
+!/_Examples/_Bin/LevelRoundTrip.klslevel
 
 # =============================================================================
 # Logs and temporary files

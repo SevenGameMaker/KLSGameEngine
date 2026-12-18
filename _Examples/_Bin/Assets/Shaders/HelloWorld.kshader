@@ -1,0 +1,6 @@
+version=1
+language=hlsl
+include_dir=Includes
+define=KLS_SAMPLE_SHADER=1
+stage=vertex|HelloWorld.hlsl|VSMain
+stage=fragment|HelloWorld.hlsl|PSMain

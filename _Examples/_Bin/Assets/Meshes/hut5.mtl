@@ -1,0 +1,42 @@
+# Blender 3.4.1 MTL File: 'hut5.blend'
+# www.blender.org
+
+newmtl logs1.002
+Ns 0.999999
+Ka 1.000000 1.000000 1.000000
+Ks 1.000000 1.000000 1.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd logs1.jpg
+
+newmtl stone1.002
+Ns 0.999999
+Ka 1.000000 1.000000 1.000000
+Ks 0.992157 0.992157 0.992157
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd stone1.jpg
+
+newmtl vi_building5
+Ns 0.999999
+Ka 1.000000 1.000000 1.000000
+Ks 1.000000 1.000000 1.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd vi_building5.png
+
+newmtl vi_int_floor.002
+Ns 0.999999
+Ka 1.000000 1.000000 1.000000
+Ks 1.000000 1.000000 1.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd vi_int_flooor.jpg
