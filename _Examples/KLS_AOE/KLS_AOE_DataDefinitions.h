@@ -88,5 +88,10 @@ namespace KLS::core
         float m_ModelOffsetX = 0.0f;
         float m_ModelOffsetY = 0.0f;
         float m_ModelOffsetZ = 0.0f;
+
+        // Footprint (meters) reserved as a NavigationObstacle so building placement
+        // and pathing treat the node as a blocker.
+        int32_t m_SizeX = 2;
+        int32_t m_SizeZ = 2;
     };
 }

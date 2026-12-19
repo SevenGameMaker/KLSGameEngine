@@ -51,7 +51,11 @@ namespace KLS
             DrawGhostOverlay();
             DrawRallyOverlay();
             DrawDebugEntityBounds();
-            DrawOccupancyDebugOverlay();
+            if (m_IsPlacingBuilding) 
+                DrawBuildPlacementOverlay();
+            else
+                DrawOccupancyDebugOverlay();
+            DrawHoveredCellOutline();   // always visible
             DrawCommandPanel();
         }
 
@@ -390,6 +394,7 @@ namespace KLS
             {
                 m_IsPlacingBuilding = true;
                 m_BuildingToPlace = m_Db->HashString(cmd.m_TargetBuildingName);
+                InvalidateBuildPlacementOverlay();
                 KLS_INFO("Entering Build Mode for {0}", cmd.m_TargetBuildingName);
             }
             else if (cmd.m_Type == KLS::core::KLS_CommandType::Stop)
@@ -587,7 +592,7 @@ namespace KLS
             if (!world->getComponent(m_CameraEntity, camT) || !world->getComponent(m_CameraEntity, camComp))
                 return;
 
-            constexpr int32_t kHalf = 20;   // ±20 cells = 41×41 = 1681 cells
+            constexpr int32_t kHalf = k_OverlayHalfExtent;   
             const int32_t tcx = static_cast<int32_t>(std::floor(target_x));
             const int32_t tcz = static_cast<int32_t>(std::floor(target_z));
 
@@ -631,13 +636,13 @@ namespace KLS
             }
 
             ImGuiViewport* vp = ImGui::GetMainViewport();
-            glm::mat4 vp_mat = glm::perspective(camComp.m_VerticalFovRadians, vp->Size.x / vp->Size.y, camComp.m_NearPlane, camComp.m_FarPlane);
-            glm::quat q(camT.m_Rotation[3], camT.m_Rotation[0], camT.m_Rotation[1], camT.m_Rotation[2]);
-            glm::mat4 view = glm::mat4_cast(glm::inverse(q));
-            view = glm::translate(view, -glm::vec3(camT.m_Translation[0], camT.m_Translation[1], camT.m_Translation[2]));
-            vp_mat = vp_mat * view;
 
-            auto project = [&](const glm::vec3& p, ImVec2& out) -> bool
+//            glm::mat4 vp_mat = glm::perspective(camComp.m_VerticalFovRadians, vp->Size.x / vp->Size.y, camComp.m_NearPlane, camComp.m_FarPlane);
+            glm::mat4 vp_mat;
+            ImVec2 vp_size;
+            if (!BuildOverlayProjection(vp_mat, vp_size)) return;
+
+             auto project = [&](const glm::vec3& p, ImVec2& out) -> bool
                 {
                     glm::vec4 clip = vp_mat * glm::vec4(p, 1.0f);
                     if (clip.w <= 0.0f) return false;
@@ -681,6 +686,189 @@ namespace KLS
                 draw->AddQuadFilled(s[0], s[1], s[2], s[3], color);
                 draw->AddQuad(s[0], s[1], s[2], s[3], color, 1.0f);
             }
+        }
+
+        bool Level_Game::BuildOverlayProjection(glm::mat4& out_vp, ImVec2& out_viewport_size) const
+        {
+            auto* world = getECSWorld();
+            if (!world) return false;
+
+            KLSC_Transform camT;
+            KLSC_Camera camComp;
+            if (!world->getComponent(m_CameraEntity, camT) || !world->getComponent(m_CameraEntity, camComp))
+                return false;
+
+            ImGuiViewport* vp = ImGui::GetMainViewport();
+            glm::mat4 vp_mat = glm::perspective(camComp.m_VerticalFovRadians,
+                vp->Size.x / vp->Size.y, camComp.m_NearPlane, camComp.m_FarPlane);
+            glm::quat q(camT.m_Rotation[3], camT.m_Rotation[0], camT.m_Rotation[1], camT.m_Rotation[2]);
+            glm::mat4 view = glm::mat4_cast(glm::inverse(q));
+            view = glm::translate(view, -glm::vec3(camT.m_Translation[0], camT.m_Translation[1], camT.m_Translation[2]));
+            out_vp = vp_mat * view;
+            out_viewport_size = vp->Size;
+            return true;
+        }
+
+        void Level_Game::DrawBuildPlacementOverlay()
+        {
+            auto* world = getECSWorld();
+            if (!world || !m_OccupancyMgr) return;
+
+            const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingToPlace);
+            if (!bdef) return;
+
+            float target_x = 0.0f, target_z = 0.0f;
+            bool found_target = false;
+            world->forEach<KLSC_CameraControl_RTS>([&](KLS_Entity, KLSC_CameraControl_RTS& c)
+                {
+                    target_x = c.m_TargetX;
+                    target_z = c.m_TargetZ;
+                    found_target = true;
+                });
+            if (!found_target) return;
+
+            constexpr int32_t kHalf = k_OverlayHalfExtent;
+            const int32_t tcx = static_cast<int32_t>(std::floor(target_x));
+            const int32_t tcz = static_cast<int32_t>(std::floor(target_z));
+            const int32_t bdef_id = static_cast<int32_t>(bdef->m_Id);
+
+            if (bdef_id != m_BuildOverlayBuildingDef ||
+                tcx != m_BuildOverlayCellX || tcz != m_BuildOverlayCellZ)
+            {
+                m_BuildOverlayBuildingDef = bdef_id;
+                m_BuildOverlayCellX = tcx;
+                m_BuildOverlayCellZ = tcz;
+                m_BuildOverlayCells.clear();
+                m_BuildOverlayCells.reserve((2 * kHalf + 1) * (2 * kHalf + 1));
+
+                const int64_t half_x = (static_cast<int64_t>(bdef->m_SizeX) * KLS::COORD_SCALE) / 2;
+                const int64_t half_z = (static_cast<int64_t>(bdef->m_SizeZ) * KLS::COORD_SCALE) / 2;
+
+                for (int32_t dz = -kHalf; dz <= kHalf; ++dz)
+                {
+                    for (int32_t dx = -kHalf; dx <= kHalf; ++dx)
+                    {
+                        const int32_t cx = tcx + dx;
+                        const int32_t cz = tcz + dz;
+
+                        const KLS::KLS_WorldPos center(
+                            static_cast<int64_t>(cx) * KLS::COORD_SCALE + KLS::COORD_SCALE / 2, 0,
+                            static_cast<int64_t>(cz) * KLS::COORD_SCALE + KLS::COORD_SCALE / 2);
+
+                        KLS::KLS_AABB bounds;
+                        bounds.m_min = KLS::KLS_WorldPos(center.m_x - half_x, 0, center.m_z - half_z);
+                        bounds.m_max = KLS::KLS_WorldPos(center.m_x + half_x, 0, center.m_z + half_z);
+
+                        const bool occupied = m_OccupancyMgr->IsOccupied(
+                            bounds, KLS::KLS_OccupancyCategory::NavigationObstacle, true);
+
+                        bool terrain_ok = true;
+                        int32_t min_h = INT32_MAX, max_h = INT32_MIN;
+                        const KLS::KLS_WorldPos corners[4] = {
+                            bounds.m_min,
+                            KLS::KLS_WorldPos(bounds.m_max.m_x, 0, bounds.m_min.m_z),
+                            bounds.m_max,
+                            KLS::KLS_WorldPos(bounds.m_min.m_x, 0, bounds.m_max.m_z) };
+                        for (int c = 0; c < 4; ++c)
+                        {
+                            int32_t h = 0;
+                            if (m_TerrainMgr->GetElevation(corners[c], h) == KLS::KLS_TerrainQueryStatus::Available)
+                            {
+                                min_h = std::min(min_h, h);
+                                max_h = std::max(max_h, h);
+                            }
+                            else terrain_ok = false;
+                        }
+                        const bool too_steep = !terrain_ok || (max_h - min_h > 1000);
+
+                        uint8_t state = 0;
+                        if (occupied)       state = 1;
+                        else if (too_steep) state = 2;
+
+                        m_BuildOverlayCells.push_back({ cx, cz, state });
+                    }
+                }
+            }
+
+            glm::mat4 vp_mat;
+            ImVec2 vp_size;
+            if (!BuildOverlayProjection(vp_mat, vp_size)) return;
+
+            auto project = [&](const glm::vec3& p, ImVec2& out) -> bool
+                {
+                    glm::vec4 clip = vp_mat * glm::vec4(p, 1.0f);
+                    if (clip.w <= 0.0f) return false;
+                    glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                    out = ImVec2((ndc.x * 0.5f + 0.5f) * vp_size.x,
+                        (1.0f - (ndc.y * 0.5f + 0.5f)) * vp_size.y);
+                    return true;
+                };
+
+            ImDrawList* draw = ImGui::GetForegroundDrawList();
+
+            for (const auto& cell : m_BuildOverlayCells)
+            {
+                const float wx = static_cast<float>(cell.m_x) + 0.5f;
+                const float wz = static_cast<float>(cell.m_z) + 0.5f;
+                const float half = 0.45f;
+                glm::vec3 corners[4] = {
+                    { wx - half, GetTerrainHeight(wx - half, wz - half), wz - half },
+                    { wx + half, GetTerrainHeight(wx + half, wz - half), wz - half },
+                    { wx + half, GetTerrainHeight(wx + half, wz + half), wz + half },
+                    { wx - half, GetTerrainHeight(wx - half, wz + half), wz + half }
+                };
+
+                ImVec2 s[4];
+                bool ok = true;
+                for (int i = 0; i < 4; ++i) { if (!project(corners[i], s[i])) { ok = false; break; } }
+                if (!ok) continue;
+
+                ImU32 color;
+                switch (cell.m_state)
+                {
+                case 1:  color = IM_COL32(220, 40, 40, 150);  break;
+                case 2:  color = IM_COL32(230, 140, 30, 150); break;
+                default: color = IM_COL32(40, 200, 60, 120);  break;
+                }
+
+                draw->AddQuadFilled(s[0], s[1], s[2], s[3], color);
+                draw->AddQuad(s[0], s[1], s[2], s[3], color, 1.0f);
+            }
+        }
+
+        void Level_Game::DrawHoveredCellOutline()
+        {
+            if (!m_HasHoveredCell) return;
+
+            glm::mat4 vp_mat;
+            ImVec2 vp_size;
+            if (!BuildOverlayProjection(vp_mat, vp_size)) return;
+
+            auto project = [&](const glm::vec3& p, ImVec2& out) -> bool
+                {
+                    glm::vec4 clip = vp_mat * glm::vec4(p, 1.0f);
+                    if (clip.w <= 0.0f) return false;
+                    glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                    out = ImVec2((ndc.x * 0.5f + 0.5f) * vp_size.x,
+                        (1.0f - (ndc.y * 0.5f + 0.5f)) * vp_size.y);
+                    return true;
+                };
+
+            const float wx = static_cast<float>(m_HoveredCellX) + 0.5f;
+            const float wz = static_cast<float>(m_HoveredCellZ) + 0.5f;
+            const float half = 0.45f;
+            glm::vec3 corners[4] = {
+                { wx - half, GetTerrainHeight(wx - half, wz - half), wz - half },
+                { wx + half, GetTerrainHeight(wx + half, wz - half), wz - half },
+                { wx + half, GetTerrainHeight(wx + half, wz + half), wz + half },
+                { wx - half, GetTerrainHeight(wx - half, wz + half), wz + half }
+            };
+
+            ImVec2 s[4];
+            for (int i = 0; i < 4; ++i) { if (!project(corners[i], s[i])) return; }
+
+            ImDrawList* draw = ImGui::GetForegroundDrawList();
+            draw->AddQuad(s[0], s[1], s[2], s[3], IM_COL32(255, 255, 255, 255), 2.5f);
         }
 
     }

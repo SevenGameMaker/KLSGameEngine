@@ -84,6 +84,43 @@ namespace KLS
             int32_t m_OccDebugTargetCellZ = INT32_MIN;
             std::vector<OccupancyDebugCell> m_OccDebugCells;
 
+            // Build-placement overlay (shown while m_IsPlacingBuilding). Same ±20-cell grid as
+            // the occupancy debug overlay, but colored by whether the building being placed
+            // fits at each cell. Cached per (building def, target cell).
+            static constexpr int32_t k_OverlayHalfExtent = 40;   // ±cells around the camera target
+            struct BuildPlacementCell { int32_t m_x; int32_t m_z; uint8_t m_state; };
+            // m_state: 0 = placeable, 1 = occupied, 2 = slope/terrain
+            int32_t m_BuildOverlayBuildingDef = 0;
+            int32_t m_BuildOverlayCellX = INT32_MIN;
+            int32_t m_BuildOverlayCellZ = INT32_MIN;
+            std::vector<BuildPlacementCell> m_BuildOverlayCells;
+
+            // Cell the cursor is currently over, for the always-visible white outline.
+            // While placing this is the ghost's snapped cell; otherwise it comes from a
+            // ScreenToTerrain hit floored to a whole meter.
+            bool m_HasHoveredCell = false;
+            int32_t m_HoveredCellX = 0;
+            int32_t m_HoveredCellZ = 0;
+
+            void DrawBuildPlacementOverlay();
+            void DrawHoveredCellOutline();
+            void InvalidateBuildPlacementOverlay()
+            {
+                m_BuildOverlayCellX = INT32_MIN;
+                m_BuildOverlayCellZ = INT32_MIN;
+                m_BuildOverlayBuildingDef = 0;
+                m_HasHoveredCell = false;
+            }
+            void InvalidateOccupancyOverlay()
+            {
+                m_OccDebugTargetCellX = INT32_MIN;
+                m_OccDebugTargetCellZ = INT32_MIN;
+            }
+
+            // Shared camera VP matrix + viewport size for overlay drawing.
+            bool BuildOverlayProjection(glm::mat4& out_vp, ImVec2& out_viewport_size) const;
+
+
             std::unordered_map<std::string, KLS::core::KLS_AssetId> m_MeshAssetCache;
             KLS::core::KLS_AssetId GetMeshAsset(const std::string& meshPath);
 

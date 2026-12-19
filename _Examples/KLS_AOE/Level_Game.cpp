@@ -127,7 +127,22 @@ namespace KLS
                 auto* world = getECSWorld();
                 for (const auto& e : m_OwnedEntities)
                 {
-                    if (e.isValid()) world->destroyEntity(e);
+                    if (!e.isValid()) continue;
+
+                    // Release any occupancy reservation this entity owns so a reload doesn't
+                    // inherit stale blockers.
+                    if (m_OccupancyMgr)
+                    {
+                        KLSC_Building b;
+                        if (world->getComponent(e, b) && b.m_OccupancyReservation != 0)
+                            m_OccupancyMgr->Release(b.m_OccupancyReservation);
+
+                        KLSC_ResourceNode r;
+                        if (world->getComponent(e, r) && r.m_OccupancyReservation != 0)
+                            m_OccupancyMgr->Release(r.m_OccupancyReservation);
+                    }
+
+                    world->destroyEntity(e);
                 }
             }
             m_OwnedEntities.clear();

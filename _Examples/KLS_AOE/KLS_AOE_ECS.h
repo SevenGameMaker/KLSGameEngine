@@ -27,6 +27,7 @@ namespace KLS::core
     struct KLSC_Building
     {
         uint32_t m_DefId = 0;
+        uint64_t m_OccupancyReservation = 0;   // id returned by OccupancyManager::Reserve; 0 = none
     };
 
     struct KLSC_Selectable
@@ -78,6 +79,7 @@ namespace KLS::core
         uint32_t m_DefId = 0;
         KLS_ResourceType m_Type = KLS_ResourceType::Wood;
         float m_RemainingAmount = 1000.0f;
+        uint64_t m_OccupancyReservation = 0;   // id returned by OccupancyManager::Reserve; 0 = none
     };
 
     struct KLSC_Gatherer

@@ -331,6 +331,8 @@ namespace KLS::core
                         if (node.m_RemainingAmount <= 0.0f)
                         {
                             KLS_INFO("Gather: node depleted and destroyed");
+                            if (node.m_OccupancyReservation != 0 && m_OccupancyMgr)
+                                m_OccupancyMgr->Release(node.m_OccupancyReservation);
                             m_World->destroyEntity(cmd.m_TargetResourceEntity);
                             cmd.m_TargetResourceEntity = {};
                         }

@@ -217,6 +217,23 @@ namespace KLS
             node.m_Type = def->m_ResourceType;
             node.m_RemainingAmount = static_cast<float>(def->m_MaxAmount);
 
+            // Reserve a NavigationObstacle footprint so building placement, the ghost,
+            // the grid, and navigation treat this node as a blocker.
+            {
+                const int64_t cx = static_cast<int64_t>(x * KLS::COORD_SCALE);
+                const int64_t cz = static_cast<int64_t>(z * KLS::COORD_SCALE);
+                const int64_t half_x = (static_cast<int64_t>(def->m_SizeX) * KLS::COORD_SCALE) / 2;
+                const int64_t half_z = (static_cast<int64_t>(def->m_SizeZ) * KLS::COORD_SCALE) / 2;
+
+                KLS::KLS_AABB occ;
+                occ.m_min = KLS::KLS_WorldPos(cx - half_x, 0, cz - half_z);
+                occ.m_max = KLS::KLS_WorldPos(cx + half_x, 0, cz + half_z);
+
+                node.m_OccupancyReservation = m_OccupancyMgr->Reserve(
+                    KLS::KLS_EntityHandle(m_NextEntityId++, 1), occ, 0, 0,
+                    KLS::KLS_OccupancyCategory::NavigationObstacle);
+            }
+
             world->setComponent(e, t);
             world->setComponent(e, off);
             world->setComponent(e, m);
@@ -294,8 +311,6 @@ namespace KLS
             world->setComponent(building, t);
             world->setComponent(building, m);
             world->setComponent(building, off);
-            world->setComponent(building, b);
-            world->setComponent(building, KLSC_Selectable{});
 
             int64_t half_x = (static_cast<int64_t>(bdef->m_SizeX) * KLS::COORD_SCALE) / 2;
             int64_t half_z = (static_cast<int64_t>(bdef->m_SizeZ) * KLS::COORD_SCALE) / 2;
@@ -304,7 +319,12 @@ namespace KLS
             bounds.m_min = KLS::KLS_WorldPos(buildPos.m_x - half_x, 0, buildPos.m_z - half_z);
             bounds.m_max = KLS::KLS_WorldPos(buildPos.m_x + half_x, 0, buildPos.m_z + half_z);
 
-            m_OccupancyMgr->Reserve(KLS_EntityHandle(m_NextEntityId++, 1), bounds, 0, 0, KLS::KLS_OccupancyCategory::NavigationObstacle);
+            b.m_OccupancyReservation = m_OccupancyMgr->Reserve(
+                KLS::KLS_EntityHandle(m_NextEntityId++, 1), bounds, 0, 0,
+                KLS::KLS_OccupancyCategory::NavigationObstacle);
+
+            world->setComponent(building, b);
+            world->setComponent(building, KLSC_Selectable{});
 
             KLSC_ProductionQueue pq;
             pq.m_HasRallyPoint = true;

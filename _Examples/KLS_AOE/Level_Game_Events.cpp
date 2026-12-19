@@ -228,6 +228,11 @@ namespace KLS
                             t.m_Scale[1] = bdef->m_ModelScale;
                             t.m_Scale[2] = bdef->m_ModelScale;
                             world->setComponent(m_GhostEntity, t);
+
+                            // Hovered cell follows the ghost's snapped position so the outline and ghost agree.
+                            m_HoveredCellX = static_cast<int32_t>(std::floor(t.m_Translation[0]));
+                            m_HoveredCellZ = static_cast<int32_t>(std::floor(t.m_Translation[2]));
+                            m_HasHoveredCell = true;
                         }
 
                         const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingToPlace);
@@ -259,9 +264,47 @@ namespace KLS
 
                         m_GhostValid = (isBlocked || isTooSteep) ? 0.0f : 1.0f;
                     }
+                    else
+                    {
+                        // Ray missed terrain (cursor off the loaded grid / over sky): hide the outline.
+                        m_HasHoveredCell = false;
+                    }
                 }
                 return true;
             }
+
+            // Always-visible hovered cell: when not placing, track the cursor with a fresh
+            // ScreenToTerrain hit, floored to a whole meter. A ray miss hides the outline.
+            {
+                auto* world = getECSWorld();
+                KLSC_Transform camTransform;
+                KLSC_Camera camComp;
+                if (world && world->getComponent(m_CameraEntity, camTransform) &&
+                    world->getComponent(m_CameraEntity, camComp))
+                {
+                    ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+                    glm::vec4 viewport_rect(0.0f, 0.0f, mainViewport->Size.x, mainViewport->Size.y);
+
+                    KLS::KLS_WorldPos hit_pos;
+                    if (KLS::core::KLS_AOE_Interaction::ScreenToTerrain(
+                        glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y)),
+                        viewport_rect, camTransform, camComp, m_TerrainMgr, hit_pos))
+                    {
+                        m_HoveredCellX = static_cast<int32_t>(KLS::KLS_FloorDiv(hit_pos.m_x, KLS::COORD_SCALE));
+                        m_HoveredCellZ = static_cast<int32_t>(KLS::KLS_FloorDiv(hit_pos.m_z, KLS::COORD_SCALE));
+                        m_HasHoveredCell = true;
+                    }
+                    else
+                    {
+                        m_HasHoveredCell = false;
+                    }
+                }
+                else
+                {
+                    m_HasHoveredCell = false;
+                }
+            }
+
             return KLS_Level::onMouseMoved(e);
         }
 
@@ -359,6 +402,8 @@ namespace KLS
                     if (bdef)
                     {
                         placeBuilding(bdef->m_Name, x, z);
+                        InvalidateBuildPlacementOverlay();
+                        InvalidateOccupancyOverlay();
                     }
                 }
             }
@@ -399,7 +444,13 @@ namespace KLS
 
             glm::vec3 ray_origin(camTransform.m_Translation[0], camTransform.m_Translation[1], camTransform.m_Translation[2]);
 
+            KLS_INFO("SingleClick ray origin=({},{},{}) dir=({},{},{}) screen=({},{})",
+                ray_origin.x, ray_origin.y, ray_origin.z,
+                ray_dir.x, ray_dir.y, ray_dir.z, mousePos.x, mousePos.y);
+
             KLS_Entity picked = KLS::core::KLS_AOE_Interaction::PickEntityFromRay(world, ray_origin, ray_dir, 300.0f);
+            KLS_INFO("SingleClick picked={} selected_count={}", picked.isValid(), m_SelectedUnits.size());
+
             m_SelectedUnits.clear();
             if (picked.isValid())
             {
@@ -444,6 +495,8 @@ namespace KLS
                         m_SelectedUnits.push_back(entity);
                     }
                 });
+            KLS_INFO("BoxSelect rect=({},{})-({},{}) selected_count={}",
+                min_x, min_y, max_x, max_y, m_SelectedUnits.size());
             return true;
         }
 

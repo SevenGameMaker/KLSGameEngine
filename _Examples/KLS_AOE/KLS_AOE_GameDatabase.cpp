@@ -103,6 +103,8 @@ namespace KLS::core
         tree.m_MaxAmount = 200;
         tree.m_MeshPath = "Meshes/hut7.obj";
         tree.m_ModelScale = 0.1f;
+        tree.m_SizeX = 2;
+        tree.m_SizeZ = 2;
         m_Registry.Register<KLS_ResourceDef>("Tree", tree);
 
         // --- Gold Mine ---
@@ -111,6 +113,8 @@ namespace KLS::core
         gold.m_MaxAmount = 1000;
         gold.m_MeshPath = "Meshes/hut5.obj";
         gold.m_ModelScale = 0.1f;
+        gold.m_SizeX = 3;
+        gold.m_SizeZ = 3;
         m_Registry.Register<KLS_ResourceDef>("GoldMine", gold);
     }
 
@@ -219,6 +223,27 @@ namespace KLS::core
                 if (val.contains("mesh_path")) bld.m_MeshPath = val["mesh_path"].get<std::string>();
 
                 m_Registry.Register<KLS_BuildingDef>(key, bld);
+            }
+        }
+
+        if (j.contains("resources"))
+        {
+            for (auto& [key, val] : j["resources"].items())
+            {
+                KLS_ResourceDef res;
+                if (const KLS_ResourceDef* existing = m_Registry.FindByName<KLS_ResourceDef>(key))
+                    res = *existing;
+
+                if (val.contains("model_scale")) res.m_ModelScale = val["model_scale"];
+                if (val.contains("offset_x")) res.m_ModelOffsetX = val["offset_x"];
+                if (val.contains("offset_y")) res.m_ModelOffsetY = val["offset_y"];
+                if (val.contains("offset_z")) res.m_ModelOffsetZ = val["offset_z"];
+                if (val.contains("size_x")) res.m_SizeX = val["size_x"];
+                if (val.contains("size_z")) res.m_SizeZ = val["size_z"];
+                if (val.contains("max_amount")) res.m_MaxAmount = val["max_amount"];
+                if (val.contains("mesh_path")) res.m_MeshPath = val["mesh_path"].get<std::string>();
+
+                m_Registry.Register<KLS_ResourceDef>(key, res);
             }
         }
 
