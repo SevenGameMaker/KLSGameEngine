@@ -74,7 +74,8 @@ namespace KLS::core
         worker.m_SightRadius = 8.0f;
         worker.m_MeshPath = "Meshes/sphere.obj";
         worker.m_ModelScale = 1.0f;
-        worker.m_GatherRate = 0.5f;
+        worker.m_GatherRate = 1.0f;
+        worker.m_CarryCapacity = 3.0f;
         worker.m_MoveProfile = { 1.05f, 5.0f, 1.0f, 5.0f };
         worker.m_Commands.push_back({ KLS_CommandType::Move, "Move", "Move to location", "Textures/aoe/move.png",{}, "", "" });
         worker.m_Commands.push_back({ KLS_CommandType::Stop, "Stop", "Stop all actions", "",{}, "", "" });
@@ -91,6 +92,8 @@ namespace KLS::core
         soldier.m_SightRadius = 12.0f;
         soldier.m_MeshPath = "Meshes/cone.obj";
         soldier.m_ModelScale = 1.0f;
+        soldier.m_GatherRate = 0.0f;        // soldiers do not gather
+        soldier.m_CarryCapacity = 0.0f;
         soldier.m_MoveProfile = { 1.05f, 5.0f, 1.0f, 5.0f };
         soldier.m_Commands.push_back({ KLS_CommandType::Move, "Move", "Move to location", "Textures/aoe/move.png",{}, "", "" });
         soldier.m_Commands.push_back({ KLS_CommandType::Stop, "Stop", "Stop all actions", "",{}, "", "" });
@@ -199,12 +202,14 @@ namespace KLS::core
                 if (val.contains("move_speed")) unit.m_MoveSpeed = val["move_speed"];
                 if (val.contains("radius")) unit.m_Radius = val["radius"];
                 if (val.contains("sight")) unit.m_SightRadius = val["sight"];
+                if (val.contains("gather_rate")) unit.m_GatherRate = val["gather_rate"];
+                if (val.contains("carry_capacity")) unit.m_CarryCapacity = val["carry_capacity"];
                 if (val.contains("mesh_path")) unit.m_MeshPath = val["mesh_path"].get<std::string>();
 
                 m_Registry.Register<KLS_UnitDef>(key, unit);
             }
         }
-
+    
         if (j.contains("buildings"))
         {
             for (auto& [key, val] : j["buildings"].items())

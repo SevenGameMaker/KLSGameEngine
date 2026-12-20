@@ -28,6 +28,17 @@ namespace KLS
         Cancelled
     };
 
+    // Why a 1 m nav cell cannot be entered. None = walkable.
+    // Returned by KLS_NavigationManager::EvaluateCell so debug overlays and the
+    // pathfinder can never disagree about a cell.
+    enum class KLS_NavBlock : uint8_t
+    {
+        None = 0,
+        TerrainUnavailable,
+        Occupied,
+        TooSteep
+    };
+
     struct KLS_MovementProfile
     {
         float m_max_slope_rad;
@@ -60,6 +71,16 @@ namespace KLS
             const KLS_MovementProfile& profile,
             std::vector<KLS_WorldPos>& out_path);
 
+        // Reports why a 1 m nav cell is blocked (or None if walkable). This is the
+        // single walkability rule: the pathfinder uses it via IsWalkable, and debug
+        // overlays / free-cell searches should use it too.
+        KLS_NavBlock EvaluateCell(int32_t cx, int32_t cz, const KLS_MovementProfile& profile) const;
+
+        bool IsWalkable(int32_t cx, int32_t cz, const KLS_MovementProfile& profile) const
+        {
+            return EvaluateCell(cx, cz, profile) == KLS_NavBlock::None;
+        }
+
         void OnWorldChanged(const KLS_ModificationRecord& record) override;
 
     private:
@@ -86,7 +107,6 @@ namespace KLS
             }
         };
 
-        bool IsWalkable(int32_t cx, int32_t cz, const KLS_MovementProfile& profile) const;
         float GetTraversalCost(int32_t from_x, int32_t from_z, int32_t to_x, int32_t to_z, const KLS_MovementProfile& profile) const;
         float Heuristic(int32_t from_x, int32_t from_z, int32_t to_x, int32_t to_z) const;
 

@@ -117,7 +117,7 @@ namespace KLS
 
             KLSC_Mesh m;
             m.m_MeshAsset = GetMeshAsset(def->m_MeshPath);
-            m.m_MaterialAsset = m_SoldierMaterialAsset;
+            m.m_MaterialAsset = m_Assets.m_SoldierMaterial;
 
             KLSC_Unit u;
             u.m_MoveSpeed = def->m_MoveSpeed;
@@ -144,7 +144,7 @@ namespace KLS
             {
                 KLSC_Gatherer g;
                 g.m_GatherRate = def->m_GatherRate;
-                g.m_CarryCapacity = 10.0f;
+                g.m_CarryCapacity = def->m_CarryCapacity;
 
                 // Hidden carry-marker entity — shown by UpdateGathering when carrying.
                 std::string markerName = entityName + "_carry";
@@ -159,7 +159,7 @@ namespace KLS
 
                     KLSC_Mesh mm;
                     mm.m_MeshAsset = GetMeshAsset("Meshes/sphere.obj");
-                    mm.m_MaterialAsset = m_SoldierMaterialAsset;
+                    mm.m_MaterialAsset = m_Assets.m_SoldierMaterial;
 
                     world->setComponent(marker, mt);
                     world->setComponent(marker, mm);
@@ -210,7 +210,7 @@ namespace KLS
 
             KLSC_Mesh m;
             m.m_MeshAsset = GetMeshAsset(def->m_MeshPath);
-            m.m_MaterialAsset = m_SoldierMaterialAsset;
+            m.m_MaterialAsset = m_Assets.m_SoldierMaterial;
 
             KLSC_ResourceNode node;
             node.m_DefId = def->m_Id;
@@ -298,7 +298,7 @@ namespace KLS
 
             KLSC_Mesh m;
             m.m_MeshAsset = GetMeshAsset(bdef->m_MeshPath);
-            m.m_MaterialAsset = m_SoldierMaterialAsset;
+            m.m_MaterialAsset = m_Assets.m_SoldierMaterial;
 
             KLSC_TransformOffset off;
             off.m_Offset[0] = bdef->m_ModelOffsetX;
@@ -322,6 +322,7 @@ namespace KLS
             b.m_OccupancyReservation = m_OccupancyMgr->Reserve(
                 KLS::KLS_EntityHandle(m_NextEntityId++, 1), bounds, 0, 0,
                 KLS::KLS_OccupancyCategory::NavigationObstacle);
+            KLS_WARN("placeBuilding: {} occupancy reservation id = {}", typeName, b.m_OccupancyReservation);
 
             world->setComponent(building, b);
             world->setComponent(building, KLSC_Selectable{});
@@ -374,7 +375,7 @@ namespace KLS
 
                 KLSC_Mesh m;
                 m.m_MeshAsset = meshAssetId;
-                m.m_MaterialAsset = m_SoldierMaterialAsset;
+                m.m_MaterialAsset = m_Assets.m_SoldierMaterial;
 
                 world->setComponent(e, t);
                 world->setComponent(e, m);

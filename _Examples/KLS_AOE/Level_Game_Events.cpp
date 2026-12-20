@@ -80,17 +80,8 @@ namespace KLS
         bool Level_Game::onMouseWheel(const KLS_Event& e)
         {
             if (ImGui::GetIO().WantCaptureMouse) return KLS_Level::onMouseWheel(e);
-
             auto* world = getECSWorld();
-            if (world)
-            {
-                world->forEach<KLSC_CameraControl_RTS>(
-                    [&](KLS_Entity, KLSC_CameraControl_RTS& c)
-                    {
-                        c.m_WheelDelta += e.Mouse.Wheel;
-                    });
-            }
-
+            if (world) { world->forEach<KLSC_CameraControl_RTS>([&](KLS_Entity, KLSC_CameraControl_RTS& c) { c.m_WheelDelta += e.Mouse.Wheel; }); }
             return KLS_Level::onMouseWheel(e);
         }
 
@@ -98,9 +89,9 @@ namespace KLS
         {
             if (ImGui::GetIO().WantCaptureMouse) return KLS_Level::onLMousePressed(e);
 
-            m_IsDraggingBox = true;
-            m_DragStart = glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y));
-            m_DragCurrent = m_DragStart;
+            m_Input.m_IsDraggingBox = true;
+            m_Input.m_DragStart = glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y));
+            m_Input.m_DragCurrent = m_Input.m_DragStart;
             return true;
         }
 
@@ -108,32 +99,23 @@ namespace KLS
         {
             if (ImGui::GetIO().WantCaptureMouse) return KLS_Level::onLMouseReleased(e);
 
-            if (m_IsPlacingBuilding)
-            {
-                return HandleBuildingPlacementClick();
-            }
+            m_Input.m_IsDraggingBox = false;
+            m_Input.m_DragCurrent = glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y));
 
-            m_IsDraggingBox = false;
-            m_DragCurrent = glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y));
+            if (m_BuildingPlacement.m_IsActive) { return HandleBuildingPlacementClick(); }
 
             auto* world = getECSWorld();
             KLSC_Transform camTransform;
             KLSC_Camera camComp;
-            if (!world || !world->getComponent(m_CameraEntity, camTransform) || !world->getComponent(m_CameraEntity, camComp))
-                return false;
-
+            if (!world || !world->getComponent(m_CameraEntity, camTransform) || !world->getComponent(m_CameraEntity, camComp)) return false;
             ImGuiViewport* mainViewport = ImGui::GetMainViewport();
             glm::vec4 viewport_rect(0.0f, 0.0f, mainViewport->Size.x, mainViewport->Size.y);
 
-            float min_x = std::min(m_DragStart.x, m_DragCurrent.x);
-            float max_x = std::max(m_DragStart.x, m_DragCurrent.x);
-            float min_y = std::min(m_DragStart.y, m_DragCurrent.y);
-            float max_y = std::max(m_DragStart.y, m_DragCurrent.y);
-
-            if ((max_x - min_x) < 5.0f && (max_y - min_y) < 5.0f)
-            {
-                return HandleSingleClickSelect(world, camTransform, camComp, viewport_rect, m_DragCurrent);
-            }
+            float min_x = std::min(m_Input.m_DragStart.x, m_Input.m_DragCurrent.x);
+            float max_x = std::max(m_Input.m_DragStart.x, m_Input.m_DragCurrent.x);
+            float min_y = std::min(m_Input.m_DragStart.y, m_Input.m_DragCurrent.y);
+            float max_y = std::max(m_Input.m_DragStart.y, m_Input.m_DragCurrent.y);
+            if ((max_x - min_x) < 5.0f && (max_y - min_y) < 5.0f) { return HandleSingleClickSelect(world, camTransform, camComp, viewport_rect, m_Input.m_DragCurrent); }
 
             return HandleBoxSelection(world, camTransform, camComp, viewport_rect);
         }
@@ -172,12 +154,12 @@ namespace KLS
                     });
             }
 
-            if (m_IsDraggingBox)
+            if (m_Input.m_IsDraggingBox)
             {
-                m_DragCurrent = glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y));
+                m_Input.m_DragCurrent = glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y));
             }
 
-            if (m_IsPlacingBuilding)
+            if (m_BuildingPlacement.m_IsActive)
             {
                 auto* world = getECSWorld();
                 KLSC_Transform camTransform;
@@ -198,44 +180,44 @@ namespace KLS
                         hit_pos.m_x = KLS::KLS_FloorDiv(hit_pos.m_x, KLS::COORD_SCALE) * KLS::COORD_SCALE;
                         hit_pos.m_z = KLS::KLS_FloorDiv(hit_pos.m_z, KLS::COORD_SCALE) * KLS::COORD_SCALE;
 
-                        if (!m_GhostEntity.isValid())
+                        if (!m_BuildingPlacement.m_GhostEntity.isValid())
                         {
-                            m_GhostEntity = world->createEntity("ghost_building");
-                            const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingToPlace);
+                            m_BuildingPlacement.m_GhostEntity = world->createEntity("ghost_building");
+                            const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
                             KLSC_Mesh m;
                             m.m_MeshAsset = GetMeshAsset(bdef->m_MeshPath);
-                            m.m_MaterialAsset = m_SoldierMaterialAsset;
-                            world->setComponent(m_GhostEntity, m);
+                            m.m_MaterialAsset = m_Assets.m_SoldierMaterial;
+                            world->setComponent(m_BuildingPlacement.m_GhostEntity, m);
 
                             KLSC_Transform t;
-                            world->setComponent(m_GhostEntity, t);
+                            world->setComponent(m_BuildingPlacement.m_GhostEntity, t);
 
                             KLSC_TransformOffset off;
                             off.m_Offset[0] = bdef->m_ModelOffsetX;
                             off.m_Offset[1] = bdef->m_ModelOffsetY;
                             off.m_Offset[2] = bdef->m_ModelOffsetZ;
-                            world->setComponent(m_GhostEntity, off);
+                            world->setComponent(m_BuildingPlacement.m_GhostEntity, off);
                         }
 
                         KLSC_Transform t;
-                        if (world->getComponent(m_GhostEntity, t))
+                        if (world->getComponent(m_BuildingPlacement.m_GhostEntity, t))
                         {
-                            const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingToPlace);
+                            const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
                             t.m_Translation[0] = static_cast<float>(hit_pos.m_x) / KLS::COORD_SCALE;
                             t.m_Translation[1] = GetTerrainHeight(t.m_Translation[0], static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE);
                             t.m_Translation[2] = static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE;
                             t.m_Scale[0] = bdef->m_ModelScale;
                             t.m_Scale[1] = bdef->m_ModelScale;
                             t.m_Scale[2] = bdef->m_ModelScale;
-                            world->setComponent(m_GhostEntity, t);
+                            world->setComponent(m_BuildingPlacement.m_GhostEntity, t);
 
                             // Hovered cell follows the ghost's snapped position so the outline and ghost agree.
-                            m_HoveredCellX = static_cast<int32_t>(std::floor(t.m_Translation[0]));
-                            m_HoveredCellZ = static_cast<int32_t>(std::floor(t.m_Translation[2]));
-                            m_HasHoveredCell = true;
+                            m_Input.m_HoveredCellX = static_cast<int32_t>(std::floor(t.m_Translation[0]));
+                            m_Input.m_HoveredCellZ = static_cast<int32_t>(std::floor(t.m_Translation[2]));
+                            m_Input.m_HasHoveredCell = true;
                         }
 
-                        const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingToPlace);
+                        const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
                         int64_t half_x = (static_cast<int64_t>(bdef->m_SizeX) * KLS::COORD_SCALE) / 2;
                         int64_t half_z = (static_cast<int64_t>(bdef->m_SizeZ) * KLS::COORD_SCALE) / 2;
 
@@ -244,30 +226,14 @@ namespace KLS
                         bounds.m_max = KLS::KLS_WorldPos(hit_pos.m_x + half_x, 0, hit_pos.m_z + half_z);
 
                         bool isBlocked = m_OccupancyMgr->IsOccupied(bounds, KLS::KLS_OccupancyCategory::NavigationObstacle, true);
+                        bool isTooSteep = FootprintTooSteep(bounds);
 
-                        bool isTooSteep = false;
-                        KLS::KLS_WorldPos corners[4] = { bounds.m_min, KLS::KLS_WorldPos(bounds.m_max.m_x, 0, bounds.m_min.m_z), bounds.m_max, KLS::KLS_WorldPos(bounds.m_min.m_x, 0, bounds.m_max.m_z) };
-                        int32_t min_h = INT32_MAX;
-                        int32_t max_h = INT32_MIN;
-                        bool terrain_valid = true;
-                        for (int c = 0; c < 4; ++c)
-                        {
-                            int32_t h = 0;
-                            if (m_TerrainMgr->GetElevation(corners[c], h) == KLS::KLS_TerrainQueryStatus::Available)
-                            {
-                                min_h = std::min(min_h, h);
-                                max_h = std::max(max_h, h);
-                            }
-                            else terrain_valid = false;
-                        }
-                        if (!terrain_valid || (max_h - min_h > 1000)) isTooSteep = true;
-
-                        m_GhostValid = (isBlocked || isTooSteep) ? 0.0f : 1.0f;
+                        m_BuildingPlacement.m_GhostValidity = (isBlocked || isTooSteep) ? 0.0f : 1.0f;
                     }
                     else
                     {
                         // Ray missed terrain (cursor off the loaded grid / over sky): hide the outline.
-                        m_HasHoveredCell = false;
+                        m_Input.m_HasHoveredCell = false;
                     }
                 }
                 return true;
@@ -290,18 +256,18 @@ namespace KLS
                         glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y)),
                         viewport_rect, camTransform, camComp, m_TerrainMgr, hit_pos))
                     {
-                        m_HoveredCellX = static_cast<int32_t>(KLS::KLS_FloorDiv(hit_pos.m_x, KLS::COORD_SCALE));
-                        m_HoveredCellZ = static_cast<int32_t>(KLS::KLS_FloorDiv(hit_pos.m_z, KLS::COORD_SCALE));
-                        m_HasHoveredCell = true;
+                        m_Input.m_HoveredCellX = static_cast<int32_t>(KLS::KLS_FloorDiv(hit_pos.m_x, KLS::COORD_SCALE));
+                        m_Input.m_HoveredCellZ = static_cast<int32_t>(KLS::KLS_FloorDiv(hit_pos.m_z, KLS::COORD_SCALE));
+                        m_Input.m_HasHoveredCell = true;
                     }
                     else
                     {
-                        m_HasHoveredCell = false;
+                        m_Input.m_HasHoveredCell = false;
                     }
                 }
                 else
                 {
-                    m_HasHoveredCell = false;
+                    m_Input.m_HasHoveredCell = false;
                 }
             }
 
@@ -323,9 +289,7 @@ namespace KLS
                 glm::vec4 viewport_rect(0.0f, 0.0f, mainViewport->Size.x, mainViewport->Size.y);
 
                 KLS::KLS_WorldPos hit_pos;
-                if (KLS::core::KLS_AOE_Interaction::ScreenToTerrain(
-                    glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y)),
-                    viewport_rect, camTransform, camComp, m_TerrainMgr, hit_pos))
+                if (KLS::core::KLS_AOE_Interaction::ScreenToTerrain(glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y)), viewport_rect, camTransform, camComp, m_TerrainMgr, hit_pos))
                 {
                     // --- Building selected: right-click sets the rally point ---
                     KLS_Entity primary = m_SelectedUnits.front();
@@ -388,22 +352,20 @@ namespace KLS
 
         bool Level_Game::HandleBuildingPlacementClick()
         {
-            if (m_GhostEntity.isValid() && m_GhostValid > 0.5f)
+            if (m_BuildingPlacement.m_GhostEntity.isValid() && m_BuildingPlacement.m_GhostValidity > 0.5f)
             {
                 KLSC_Transform ghostT;
-                if (getECSWorld()->getComponent(m_GhostEntity, ghostT))
+                if (getECSWorld()->getComponent(m_BuildingPlacement.m_GhostEntity, ghostT))
                 {
                     KLS_INFO("Ghost at ({}, {}) m — placing", ghostT.m_Translation[0], ghostT.m_Translation[2]);
                     float x = ghostT.m_Translation[0];
                     float z = ghostT.m_Translation[2];
-                    KLS_INFO("Placing {0} at {1}, {2}", m_Db->GetBuildingDef(m_BuildingToPlace)->m_Name, x, z);
+                    KLS_INFO("Placing {0} at {1}, {2}", m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId)->m_Name, x, z);
 
-                    const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingToPlace);
+                    const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
                     if (bdef)
                     {
                         placeBuilding(bdef->m_Name, x, z);
-                        InvalidateBuildPlacementOverlay();
-                        InvalidateOccupancyOverlay();
                     }
                 }
             }
@@ -412,11 +374,11 @@ namespace KLS
                 KLS_INFO("Placement cancelled (invalid location).");
             }
 
-            m_IsPlacingBuilding = false;
-            if (m_GhostEntity.isValid())
+            m_BuildingPlacement.m_IsActive = false;
+            if (m_BuildingPlacement.m_GhostEntity.isValid())
             {
-                getECSWorld()->destroyEntity(m_GhostEntity);
-                m_GhostEntity = {};
+                getECSWorld()->destroyEntity(m_BuildingPlacement.m_GhostEntity);
+                m_BuildingPlacement.m_GhostEntity = {};
             }
             return true;
         }
@@ -444,13 +406,7 @@ namespace KLS
 
             glm::vec3 ray_origin(camTransform.m_Translation[0], camTransform.m_Translation[1], camTransform.m_Translation[2]);
 
-            KLS_INFO("SingleClick ray origin=({},{},{}) dir=({},{},{}) screen=({},{})",
-                ray_origin.x, ray_origin.y, ray_origin.z,
-                ray_dir.x, ray_dir.y, ray_dir.z, mousePos.x, mousePos.y);
-
             KLS_Entity picked = KLS::core::KLS_AOE_Interaction::PickEntityFromRay(world, ray_origin, ray_dir, 300.0f);
-            KLS_INFO("SingleClick picked={} selected_count={}", picked.isValid(), m_SelectedUnits.size());
-
             m_SelectedUnits.clear();
             if (picked.isValid())
             {
@@ -472,10 +428,10 @@ namespace KLS
             glm::mat4 proj = glm::perspective(camComp.m_VerticalFovRadians, aspect, camComp.m_NearPlane, camComp.m_FarPlane);
             glm::mat4 vp = proj * view;
 
-            float min_x = std::min(m_DragStart.x, m_DragCurrent.x);
-            float max_x = std::max(m_DragStart.x, m_DragCurrent.x);
-            float min_y = std::min(m_DragStart.y, m_DragCurrent.y);
-            float max_y = std::max(m_DragStart.y, m_DragCurrent.y);
+            float min_x = std::min(m_Input.m_DragStart.x, m_Input.m_DragCurrent.x);
+            float max_x = std::max(m_Input.m_DragStart.x, m_Input.m_DragCurrent.x);
+            float min_y = std::min(m_Input.m_DragStart.y, m_Input.m_DragCurrent.y);
+            float max_y = std::max(m_Input.m_DragStart.y, m_Input.m_DragCurrent.y);
 
             world->forEach<KLSC_Transform, KLSC_Selectable>(
                 [&](KLS_Entity entity, KLSC_Transform& t, KLSC_Selectable&)
@@ -495,8 +451,6 @@ namespace KLS
                         m_SelectedUnits.push_back(entity);
                     }
                 });
-            KLS_INFO("BoxSelect rect=({},{})-({},{}) selected_count={}",
-                min_x, min_y, max_x, max_y, m_SelectedUnits.size());
             return true;
         }
 

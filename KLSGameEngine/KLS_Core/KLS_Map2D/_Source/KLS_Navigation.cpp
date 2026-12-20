@@ -41,26 +41,29 @@ namespace KLS
         }
     }
 
-    bool KLS_NavigationManager::IsWalkable(int32_t cx, int32_t cz, const KLS_MovementProfile& profile) const
+    KLS_NavBlock KLS_NavigationManager::EvaluateCell(int32_t cx, int32_t cz, const KLS_MovementProfile& profile) const
     {
-        if (!m_terrain) return false;
+        if (!m_terrain) return KLS_NavBlock::TerrainUnavailable;
 
         KLS_WorldPos pos(cx * NAV_GRID_CELL_SIZE_UNITS, 0, cz * NAV_GRID_CELL_SIZE_UNITS);
 
         int32_t h_center;
-        if (m_terrain->GetElevation(pos, h_center) != KLS_TerrainQueryStatus::Available) return false;
+        if (m_terrain->GetElevation(pos, h_center) != KLS_TerrainQueryStatus::Available)
+            return KLS_NavBlock::TerrainUnavailable;
 
-        // Check Occupancy (Navigation Obstacles like Buildings)
+        // Occupancy check with a small inset so a cell that only *touches* an
+        // obstacle at its edge still counts as walkable for a unit whose radius
+        // fits inside the cell.
         if (m_OccupancyMgr)
         {
+            constexpr int64_t inset = NAV_GRID_CELL_SIZE_UNITS / 10;   // 0.1 m
             KLS_AABB cell_bounds;
-            cell_bounds.m_min = pos;
-            cell_bounds.m_max = KLS_WorldPos(pos.m_x + NAV_GRID_CELL_SIZE_UNITS, 0, pos.m_z + NAV_GRID_CELL_SIZE_UNITS);
+            cell_bounds.m_min = KLS_WorldPos(pos.m_x + inset, 0, pos.m_z + inset);
+            cell_bounds.m_max = KLS_WorldPos(pos.m_x + NAV_GRID_CELL_SIZE_UNITS - inset, 0,
+                pos.m_z + NAV_GRID_CELL_SIZE_UNITS - inset);
 
             if (m_OccupancyMgr->IsOccupied(cell_bounds, KLS_OccupancyCategory::NavigationObstacle, false))
-            {
-                return false;
-            }
+                return KLS_NavBlock::Occupied;
         }
 
         const float cell_size_m = static_cast<float>(NAV_GRID_CELL_SIZE_UNITS) / static_cast<float>(COORD_SCALE);
@@ -75,11 +78,11 @@ namespace KLS
             {
                 float diff_m = std::abs(static_cast<float>(h_neighbor - h_center)) / 1000.0f;
                 float slope = std::atan2(diff_m, cell_size_m);
-                if (slope > profile.m_max_slope_rad) return false;
-                if (diff_m > profile.m_max_step_height_m) return false;
+                if (slope > profile.m_max_slope_rad) return KLS_NavBlock::TooSteep;
+                if (diff_m > profile.m_max_step_height_m) return KLS_NavBlock::TooSteep;
             }
         }
-        return true;
+        return KLS_NavBlock::None;
     }
 
     float KLS_NavigationManager::GetTraversalCost(int32_t from_x, int32_t from_z, int32_t to_x, int32_t to_z, const KLS_MovementProfile& profile) const
@@ -119,14 +122,34 @@ namespace KLS
         int32_t end_x = static_cast<int32_t>(KLS_FloorDiv(end.m_x, NAV_GRID_CELL_SIZE_UNITS));
         int32_t end_z = static_cast<int32_t>(KLS_FloorDiv(end.m_z, NAV_GRID_CELL_SIZE_UNITS));
 
+        KLS_WARN("FindLocalPath: start=({}, {}) m cell=({}, {}), end=({}, {}) m cell=({}, {})",
+            static_cast<float>(start.m_x) / COORD_SCALE, static_cast<float>(start.m_z) / COORD_SCALE,
+            start_x, start_z,
+            static_cast<float>(end.m_x) / COORD_SCALE, static_cast<float>(end.m_z) / COORD_SCALE,
+            end_x, end_z);
+
         if (start_x == end_x && start_z == end_z)
         {
             out_path.push_back(end);
+            KLS_WARN("FindLocalPath: start == end cell, returning single waypoint");
             return KLS_PathStatus::Success;
         }
 
-        if (!IsWalkable(start_x, start_z, profile)) return KLS_PathStatus::Failed_InvalidStart;
-        if (!IsWalkable(end_x, end_z, profile)) return KLS_PathStatus::Failed_InvalidEnd;
+        const bool start_walkable = IsWalkable(start_x, start_z, profile);
+        const bool end_walkable = IsWalkable(end_x, end_z, profile);
+        KLS_WARN("FindLocalPath: IsWalkable(start=({},{})) = {}, IsWalkable(end=({},{})) = {}",
+            start_x, start_z, start_walkable, end_x, end_z, end_walkable);
+
+        // Diagnostic: walkability of the cells along the z=-2 band (17..27) so we can
+        // see whether the Town Center footprint is being reported as occupied.
+        for (int32_t x = 17; x <= 27; ++x)
+        {
+            KLS_WARN("FindLocalPath: IsWalkable({}, -2) = {} [{}]",
+                x, IsWalkable(x, -2, profile), static_cast<int>(EvaluateCell(x, -2, profile)));
+        }
+
+        if (!start_walkable) return KLS_PathStatus::Failed_InvalidStart;
+        if (!end_walkable) return KLS_PathStatus::Failed_InvalidEnd;
 
         std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
         std::unordered_map<std::pair<int32_t, int32_t>, float, CellHash> g_scores;
@@ -161,7 +184,7 @@ namespace KLS
                 std::vector<KLS_WorldPos> reversed;
                 int32_t cx = current.x;
                 int32_t cz = current.z;
-                while (cx != -1 && cz != -1)
+                while (true)
                 {
                     reversed.push_back(KLS_WorldPos(cx * NAV_GRID_CELL_SIZE_UNITS, 0, cz * NAV_GRID_CELL_SIZE_UNITS));
                     auto parent_it = parents.find({ cx, cz });
@@ -170,7 +193,61 @@ namespace KLS
                     cz = parent_it->second.second;
                 }
                 std::reverse(reversed.begin(), reversed.end());
-                out_path = reversed;
+
+                KLS_WARN("FindLocalPath: raw path ({} cells): first=({},{}) second=({},{}) last=({},{})",
+                    reversed.size(),
+                    reversed.empty() ? 0 : reversed.front().m_x / COORD_SCALE,
+                    reversed.empty() ? 0 : reversed.front().m_z / COORD_SCALE,
+                    reversed.size() > 1 ? reversed[1].m_x / COORD_SCALE : 0,
+                    reversed.size() > 1 ? reversed[1].m_z / COORD_SCALE : 0,
+                    reversed.empty() ? 0 : reversed.back().m_x / COORD_SCALE,
+                    reversed.empty() ? 0 : reversed.back().m_z / COORD_SCALE);
+
+                // Check every raw cell against IsWalkable — should all be true for an A* path.
+                int32_t bad_cells = 0;
+                for (const auto& wp : reversed)
+                {
+                    const int32_t wx = static_cast<int32_t>(wp.m_x / NAV_GRID_CELL_SIZE_UNITS);
+                    const int32_t wz = static_cast<int32_t>(wp.m_z / NAV_GRID_CELL_SIZE_UNITS);
+                    if (!IsWalkable(wx, wz, profile))
+                    {
+                        ++bad_cells;
+                        KLS_WARN("FindLocalPath: raw path cell ({},{}) is NOT walkable", wx, wz);
+                    }
+                }
+                KLS_WARN("FindLocalPath: raw path walkability check: {} bad cells out of {}", bad_cells, reversed.size());
+
+                // Thin out collinear waypoints so long paths fit in the 256-entry
+                // waypoint buffer on KLSC_UnitCommand. Keep only direction changes.
+                std::vector<KLS_WorldPos> thinned;
+                if (!reversed.empty())
+                {
+                    thinned.push_back(reversed.front());
+                    for (size_t i = 1; i + 1 < reversed.size(); ++i)
+                    {
+                        const int64_t dx0 = reversed[i].m_x - thinned.back().m_x;
+                        const int64_t dz0 = reversed[i].m_z - thinned.back().m_z;
+                        const int64_t dx1 = reversed[i + 1].m_x - reversed[i].m_x;
+                        const int64_t dz1 = reversed[i + 1].m_z - reversed[i].m_z;
+                        if (dx0 * dz1 != dz0 * dx1)
+                            thinned.push_back(reversed[i]);
+                    }
+                    thinned.push_back(reversed.back());
+                }
+
+                KLS_WARN("FindLocalPath: thinned path ({} waypoints):", thinned.size());
+                for (size_t i = 0; i < thinned.size() && i < 8; ++i)
+                {
+                    KLS_WARN("  wp[{}] = ({}, {}) m", i,
+                        static_cast<float>(thinned[i].m_x) / COORD_SCALE,
+                        static_cast<float>(thinned[i].m_z) / COORD_SCALE);
+                }
+                if (thinned.size() > 8)
+                {
+                    KLS_WARN("  ... ({} more)", thinned.size() - 8);
+                }
+
+                out_path = std::move(thinned);
                 out_path.push_back(end);
                 return KLS_PathStatus::Success;
             }
@@ -203,6 +280,7 @@ namespace KLS
             }
         }
 
+        KLS_WARN("FindLocalPath: NO PATH — explored {} closed cells", closed_set.size());
         return KLS_PathStatus::Failed_NoPath;
     }
 
@@ -408,12 +486,25 @@ namespace KLS
 
         RebuildDirtyRegions();
 
+        // Try a local A* first. It is not limited to one region, so nearby points
+        // that happen to straddle a region border are handled directly instead of
+        // being routed through a coarse portal midpoint.
+        {
+            std::vector<KLS_WorldPos> local;
+            const KLS_PathStatus local_status = FindLocalPath(start, end, profile, local);
+            if (local_status == KLS_PathStatus::Success)
+            {
+                out_path = std::move(local);
+                return KLS_PathStatus::Success;
+            }
+        }
+
         KLS_RegionCoord start_reg = KLS_WorldPosToRegion(start);
         KLS_RegionCoord end_reg = KLS_WorldPosToRegion(end);
 
         if (start_reg == end_reg)
         {
-            return FindLocalPath(start, end, profile, out_path);
+            return KLS_PathStatus::Failed_NoPath;
         }
 
         std::vector<KLS_WorldPos> region_waypoints;

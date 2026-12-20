@@ -52,6 +52,7 @@ namespace KLS::core
         KLS_CostDef m_Cost;
         float m_BuildTime = 0.2f;
         float m_GatherRate = 0.5f;
+        float m_CarryCapacity = 10.0f;      // max resources carried before returning to drop-off
 
         std::vector<KLS_CommandDef> m_Commands;
         KLS::KLS_MovementProfile m_MoveProfile;

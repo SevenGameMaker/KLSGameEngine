@@ -1,4 +1,5 @@
 #include "Level_Game.h"
+
 #include <KLS_Core/_Include/KLS_Logger.h>
 #include <KLS_Core/KLS_ECS/_Include/KLS_ECS.h>
 #include <KLS_Core/_Include/KLS_Application.h>
@@ -22,14 +23,21 @@ namespace KLS
         void Level_Game::preloadAssets()
         {
             std::filesystem::path assetDir = std::filesystem::current_path() / "Assets";
-            m_SoldierMeshAsset = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "cone.obj");
-            m_BuildingMeshAsset = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "hut5.obj");
-            m_SoldierMaterialAsset = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MATERIAL, assetDir / "Materials" / "HelloWorld.kmat");
-            //m_GUI_Asset_Move = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_TEXTURE_CPU, assetDir / "Textures" / "gui" / "move.png");
+            m_Assets.m_SoldierMesh = getApplication()->getAssetManager()->getPersistentAssetId(
+                KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "cone.obj");
+            m_Assets.m_BuildingMesh = getApplication()->getAssetManager()->getPersistentAssetId(
+                KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "hut5.obj");
+            m_Assets.m_SoldierMaterial = getApplication()->getAssetManager()->getPersistentAssetId(
+                KLS::core::KLS_ASSET_TYPE::KLSAT_MATERIAL, assetDir / "Materials" / "HelloWorld.kmat");
+            // m_Assets.m_GuiMove = getApplication()->getAssetManager()->getPersistentAssetId(
+            //     KLS::core::KLS_ASSET_TYPE::KLSAT_TEXTURE_CPU, assetDir / "Textures" / "gui" / "move.png");
         }
 
         Level_Game::Level_Game() = default;
-        Level_Game::~Level_Game() { cleanup(); }
+        Level_Game::~Level_Game()
+        {
+            cleanup();
+        }
 
         KLS::core::KLS_Entity Level_Game::TrackEntity(KLS::core::KLS_Entity e)
         {
@@ -73,9 +81,9 @@ namespace KLS
                 m_TerrainMgr,
                 m_Db,
                 &m_PlayerResources,
-                [this](const std::string& name, float x, float z) -> KLS::core::KLS_Entity
+                [this](const std::string& unitName, float x, float z) -> KLS::core::KLS_Entity
                 {
-                    return spawnUnitAt(name, x, z);
+                    return spawnUnitAt(unitName, x, z);
                 });
             m_CmdSys->SetOccupancyManager(m_OccupancyMgr);
 
@@ -84,8 +92,12 @@ namespace KLS
             m_PlayerResources.m_Food = 500;
 
             for (int tx = -1; tx <= 1; ++tx)
+            {
                 for (int tz = -1; tz <= 1; ++tz)
+                {
                     m_TerrainMgr->GetOrGenerateTile(KLS::KLS_TerrainTileCoord(tx, tz), 12345);
+                }
+            }
 
             return KLS_SUCCESS;
         }
@@ -96,30 +108,34 @@ namespace KLS
 
             spawnTerrainVisuals();
 
-            for (int i = 0; i < 3; ++i) spawnUnit("Worker");
+            for (int i = 0; i < 3; ++i)
+            {
+                spawnUnit("Worker");
+            }
 
             for (int i = 0; i < 5; ++i)
             {
-                spawnResourceNode("Tree", (float)(rand() % 30) + 10, (float)(rand() % 30) + 10);
+                spawnResourceNode("Tree", static_cast<float>(rand() % 30) + 10, static_cast<float>(rand() % 30) + 10);
             }
+
             for (int i = 0; i < 2; ++i)
             {
-                spawnResourceNode("GoldMine", (float)(rand() % 30) - 20, (float)(rand() % 30) - 20);
+                spawnResourceNode("GoldMine", static_cast<float>(rand() % 30) - 20, static_cast<float>(rand() % 30) - 20);
             }
         }
 
         void Level_Game::unload()
         {
             m_TerrainVisualEntities.clear();
-            
+
             if (auto* imgui = getApplication() ? getApplication()->getImGui() : nullptr)
             {
-                for (auto& [assetId, token] : m_IconImGuiTokens)
+                for (auto& [assetId, token] : m_GuiResources.m_IconTextureTokens)
                 {
                     imgui->unregisterTextureResource(token);
                 }
             }
-            m_IconImGuiTokens.clear();
+            m_GuiResources.m_IconTextureTokens.clear();
 
             // Destroy every entity we spawned/tracked. Do NOT destroy the camera or other base-level entities.
             if (getECSWorld())
@@ -135,11 +151,15 @@ namespace KLS
                     {
                         KLSC_Building b;
                         if (world->getComponent(e, b) && b.m_OccupancyReservation != 0)
+                        {
                             m_OccupancyMgr->Release(b.m_OccupancyReservation);
+                        }
 
                         KLSC_ResourceNode r;
                         if (world->getComponent(e, r) && r.m_OccupancyReservation != 0)
+                        {
                             m_OccupancyMgr->Release(r.m_OccupancyReservation);
+                        }
                     }
 
                     world->destroyEntity(e);
@@ -148,11 +168,11 @@ namespace KLS
             m_OwnedEntities.clear();
             m_SelectedUnits.clear();
 
-            // Ghost is also owned, but tracked via a different path (spawned mid-move)
-            if (m_GhostEntity.isValid() && getECSWorld())
+            // Ghost is also owned, but tracked via a different path (spawned mid-move).
+            if (m_BuildingPlacement.m_GhostEntity.isValid() && getECSWorld())
             {
-                getECSWorld()->destroyEntity(m_GhostEntity);
-                m_GhostEntity = {};
+                getECSWorld()->destroyEntity(m_BuildingPlacement.m_GhostEntity);
+                m_BuildingPlacement.m_GhostEntity = {};
             }
 
             KLS_Level::unload();
@@ -165,6 +185,7 @@ namespace KLS
             if (m_NavMgr) { delete m_NavMgr; m_NavMgr = nullptr; }
             if (m_TerrainMgr) { delete m_TerrainMgr; m_TerrainMgr = nullptr; }
             if (m_ModMgr) { delete m_ModMgr; m_ModMgr = nullptr; }
+
             return KLS_Level::cleanup();
         }
 
@@ -180,6 +201,7 @@ namespace KLS
                 m_CmdSys->Tick(TICK_RATE);
                 m_TimeAccumulator -= TICK_RATE;
             }
+
             return true;
         }
 
@@ -187,13 +209,13 @@ namespace KLS
         {
             if (meshPath.empty()) return {};
 
-            auto it = m_MeshAssetCache.find(meshPath);
-            if (it != m_MeshAssetCache.end()) return it->second;
+            auto it = m_Assets.m_MeshCache.find(meshPath);
+            if (it != m_Assets.m_MeshCache.end()) return it->second;
 
             std::filesystem::path assetDir = std::filesystem::current_path() / "Assets";
             KLS::core::KLS_AssetId id = getApplication()->getAssetManager()->getPersistentAssetId(
                 KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / meshPath);
-            m_MeshAssetCache[meshPath] = id;
+            m_Assets.m_MeshCache[meshPath] = id;
             return id;
         }
 
@@ -203,16 +225,15 @@ namespace KLS
 
             KLS::KLS_WorldPos wp(
                 static_cast<int64_t>(x * KLS::COORD_SCALE), 0,
-                static_cast<int64_t>(z * KLS::COORD_SCALE)
-            );
+                static_cast<int64_t>(z * KLS::COORD_SCALE));
 
             int32_t elevation_mm = 0;
             if (m_TerrainMgr->GetElevation(wp, elevation_mm) == KLS::KLS_TerrainQueryStatus::Available)
             {
                 return static_cast<float>(elevation_mm) / 1000.0f;
             }
+
             return 0.0f;
         }
-
     }
 }
