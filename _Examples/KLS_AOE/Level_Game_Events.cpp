@@ -1,11 +1,11 @@
 #include "Level_Game.h"
 #include <KLS_Core/_Include/KLS_Logger.h>
 #include <KLS_Core/KLS_ECS/_Include/KLS_ECS.h>
+#include <KLS_Core/KLS_ECS/_Include/KLS_ECSInteraction.h>
 #include <KLS_Core/_Include/KLS_Application.h>
 #include <KLS_Core/KLS_ImGui/_Include/KLS_ImGui.h>
 
 #include "KLS_AOE_ECS.h"
-#include "KLS_AOE_Interaction.h"
 
 #include <cmath>
 #include <algorithm>
@@ -17,7 +17,12 @@ namespace KLS
 {
     namespace core
     {
+        // Custom InputMask bit: set while the middle mouse button is held, so
+        // onMouseMoved accumulates camera drag deltas into the RTS camera control.
+        static constexpr std::uint32_t k_CameraDragBit = 1u << 12;
+
         bool Level_Game::onEvent(const KLS_Event& event) { return KLS_Level::onEvent(event); }
+
         bool Level_Game::onKeyDown(const KLS_Event& e)
         {
             if (ImGui::GetIO().WantCaptureKeyboard) return KLS_Level::onKeyDown(e);
@@ -85,6 +90,9 @@ namespace KLS
             return KLS_Level::onMouseWheel(e);
         }
 
+        // ---------------------------------------------------------------------
+        // Left mouse: selection / building placement.
+        // ---------------------------------------------------------------------
         bool Level_Game::onLMousePressed(const KLS_Event& e)
         {
             if (ImGui::GetIO().WantCaptureMouse) return KLS_Level::onLMousePressed(e);
@@ -120,161 +128,11 @@ namespace KLS
             return HandleBoxSelection(world, camTransform, camComp, viewport_rect);
         }
 
-        bool Level_Game::onMouseMoved(const KLS_Event& e)
-        {
-            if (ImGui::GetIO().WantCaptureMouse) return KLS_Level::onMouseMoved(e);
-
-            // for each camera with KLSC_CameraControl_RTS, set c.m_CursorX = e.Mouse.X; c.m_CursorY = e.Mouse.Y;. Also set c.m_MouseDeltaX/Y only while middle-mouse is held, if you want drag-yaw.
-            auto* world = getECSWorld();
-            if (world)
-            {
-                // Feed cursor position + drag deltas to every RTS camera control component.
-                // (For a single-camera game this is one entity; the loop is generic.)
-                world->forEach<KLSC_CameraControl_RTS>(
-                    [&](KLS_Entity, KLSC_CameraControl_RTS& c)
-                    {
-                        c.m_CursorX = e.Mouse.X;
-                        c.m_CursorY = e.Mouse.Y;
-
-                        // Middle-mouse drag: accumulate deltas for drag-yaw. The system
-                        // consumes and zeroes m_MouseDeltaX/Y each frame.
-                        if (e.Mouse.EventType == KLS_EVT_MOUSE_MOVED)
-                        {
-                            // Only accumulate when middle button is held. Track held state
-                            // via m_InputMask — set a bit on press, clear on release.
-                            constexpr std::uint32_t kRMBit = 1u << 12; // custom bit for middle-held
-                            if ((c.m_InputMask & kRMBit) != 0)
-                            {
-                                auto previousCursorX = c.m_CursorX;
-                                auto previousCursorY = c.m_CursorY;
-                                c.m_MouseDeltaX += static_cast<float>(e.Mouse.X - previousCursorX);
-                                c.m_MouseDeltaY += static_cast<float>(e.Mouse.Y - previousCursorY);
-                            }
-                        }
-                    });
-            }
-
-            if (m_Input.m_IsDraggingBox)
-            {
-                m_Input.m_DragCurrent = glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y));
-            }
-
-            if (m_BuildingPlacement.m_IsActive)
-            {
-                auto* world = getECSWorld();
-                KLSC_Transform camTransform;
-                KLSC_Camera camComp;
-
-                if (world && world->getComponent(m_CameraEntity, camTransform) && world->getComponent(m_CameraEntity, camComp))
-                {
-                    ImGuiViewport* mainViewport = ImGui::GetMainViewport();
-                    glm::vec4 viewport_rect(0.0f, 0.0f, mainViewport->Size.x, mainViewport->Size.y);
-
-                    KLS::KLS_WorldPos hit_pos;
-                    if (KLS::core::KLS_AOE_Interaction::ScreenToTerrain(
-                        glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y)),
-                        viewport_rect, camTransform, camComp, m_TerrainMgr, hit_pos))
-                    {
-                        KLS_INFO("Ghost ray hit at ({}, {}) m", static_cast<float>(hit_pos.m_x) / KLS::COORD_SCALE, static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE);
-
-                        hit_pos.m_x = KLS::KLS_FloorDiv(hit_pos.m_x, KLS::COORD_SCALE) * KLS::COORD_SCALE;
-                        hit_pos.m_z = KLS::KLS_FloorDiv(hit_pos.m_z, KLS::COORD_SCALE) * KLS::COORD_SCALE;
-
-                        if (!m_BuildingPlacement.m_GhostEntity.isValid())
-                        {
-                            m_BuildingPlacement.m_GhostEntity = world->createEntity("ghost_building");
-                            const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
-                            KLSC_Mesh m;
-                            m.m_MeshAsset = GetMeshAsset(bdef->m_MeshPath);
-                            m.m_MaterialAsset = m_Assets.m_SoldierMaterial;
-                            world->setComponent(m_BuildingPlacement.m_GhostEntity, m);
-
-                            KLSC_Transform t;
-                            world->setComponent(m_BuildingPlacement.m_GhostEntity, t);
-
-                            KLSC_TransformOffset off;
-                            off.m_Offset[0] = bdef->m_ModelOffsetX;
-                            off.m_Offset[1] = bdef->m_ModelOffsetY;
-                            off.m_Offset[2] = bdef->m_ModelOffsetZ;
-                            world->setComponent(m_BuildingPlacement.m_GhostEntity, off);
-                        }
-
-                        KLSC_Transform t;
-                        if (world->getComponent(m_BuildingPlacement.m_GhostEntity, t))
-                        {
-                            const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
-                            t.m_Translation[0] = static_cast<float>(hit_pos.m_x) / KLS::COORD_SCALE;
-                            t.m_Translation[1] = GetTerrainHeight(t.m_Translation[0], static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE);
-                            t.m_Translation[2] = static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE;
-                            t.m_Scale[0] = bdef->m_ModelScale;
-                            t.m_Scale[1] = bdef->m_ModelScale;
-                            t.m_Scale[2] = bdef->m_ModelScale;
-                            world->setComponent(m_BuildingPlacement.m_GhostEntity, t);
-
-                            // Hovered cell follows the ghost's snapped position so the outline and ghost agree.
-                            m_Input.m_HoveredCellX = static_cast<int32_t>(std::floor(t.m_Translation[0]));
-                            m_Input.m_HoveredCellZ = static_cast<int32_t>(std::floor(t.m_Translation[2]));
-                            m_Input.m_HasHoveredCell = true;
-                        }
-
-                        const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
-                        int64_t half_x = (static_cast<int64_t>(bdef->m_SizeX) * KLS::COORD_SCALE) / 2;
-                        int64_t half_z = (static_cast<int64_t>(bdef->m_SizeZ) * KLS::COORD_SCALE) / 2;
-
-                        KLS::KLS_AABB bounds;
-                        bounds.m_min = KLS::KLS_WorldPos(hit_pos.m_x - half_x, 0, hit_pos.m_z - half_z);
-                        bounds.m_max = KLS::KLS_WorldPos(hit_pos.m_x + half_x, 0, hit_pos.m_z + half_z);
-
-                        bool isBlocked = m_OccupancyMgr->IsOccupied(bounds, KLS::KLS_OccupancyCategory::NavigationObstacle, true);
-                        bool isTooSteep = FootprintTooSteep(bounds);
-
-                        m_BuildingPlacement.m_GhostValidity = (isBlocked || isTooSteep) ? 0.0f : 1.0f;
-                    }
-                    else
-                    {
-                        // Ray missed terrain (cursor off the loaded grid / over sky): hide the outline.
-                        m_Input.m_HasHoveredCell = false;
-                    }
-                }
-                return true;
-            }
-
-            // Always-visible hovered cell: when not placing, track the cursor with a fresh
-            // ScreenToTerrain hit, floored to a whole meter. A ray miss hides the outline.
-            {
-                auto* world = getECSWorld();
-                KLSC_Transform camTransform;
-                KLSC_Camera camComp;
-                if (world && world->getComponent(m_CameraEntity, camTransform) &&
-                    world->getComponent(m_CameraEntity, camComp))
-                {
-                    ImGuiViewport* mainViewport = ImGui::GetMainViewport();
-                    glm::vec4 viewport_rect(0.0f, 0.0f, mainViewport->Size.x, mainViewport->Size.y);
-
-                    KLS::KLS_WorldPos hit_pos;
-                    if (KLS::core::KLS_AOE_Interaction::ScreenToTerrain(
-                        glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y)),
-                        viewport_rect, camTransform, camComp, m_TerrainMgr, hit_pos))
-                    {
-                        m_Input.m_HoveredCellX = static_cast<int32_t>(KLS::KLS_FloorDiv(hit_pos.m_x, KLS::COORD_SCALE));
-                        m_Input.m_HoveredCellZ = static_cast<int32_t>(KLS::KLS_FloorDiv(hit_pos.m_z, KLS::COORD_SCALE));
-                        m_Input.m_HasHoveredCell = true;
-                    }
-                    else
-                    {
-                        m_Input.m_HasHoveredCell = false;
-                    }
-                }
-                else
-                {
-                    m_Input.m_HasHoveredCell = false;
-                }
-            }
-
-            return KLS_Level::onMouseMoved(e);
-        }
-
-        bool Level_Game::onMMousePressed(const KLS_Event& e)
+        // ---------------------------------------------------------------------
+        // Right mouse: issue commands — rally point (building selected),
+        // gather (resource clicked), or move (ground clicked).
+        // ---------------------------------------------------------------------
+        bool Level_Game::onRMousePressed(const KLS_Event& e)
         {
             if (ImGui::GetIO().WantCaptureMouse) return false;
             if (m_SelectedUnits.empty()) return false;
@@ -289,7 +147,7 @@ namespace KLS
                 glm::vec4 viewport_rect(0.0f, 0.0f, mainViewport->Size.x, mainViewport->Size.y);
 
                 KLS::KLS_WorldPos hit_pos;
-                if (KLS::core::KLS_AOE_Interaction::ScreenToTerrain(glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y)), viewport_rect, camTransform, camComp, m_TerrainMgr, hit_pos))
+                if (KLS::core::KLS_ECSInteraction::ScreenToTerrain(glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y)), viewport_rect, camTransform, camComp, m_TerrainMgr, hit_pos))
                 {
                     // --- Building selected: right-click sets the rally point ---
                     KLS_Entity primary = m_SelectedUnits.front();
@@ -350,6 +208,205 @@ namespace KLS
             return false;
         }
 
+        bool Level_Game::onRMouseReleased(const KLS_Event& e)
+        {
+            return KLS_Level::onRMouseReleased(e);
+        }
+
+        // ---------------------------------------------------------------------
+        // Middle mouse: camera pan with mouse move.
+        // ---------------------------------------------------------------------
+        bool Level_Game::onMMousePressed(const KLS_Event& e)
+        {
+            if (ImGui::GetIO().WantCaptureMouse) return KLS_Level::onMMousePressed(e);
+
+            m_Input.m_IsDraggingView = true;
+            m_Input.m_ViewDragCurrent = glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y));
+
+            if (auto* world = getECSWorld())
+            {
+                world->forEach<KLSC_CameraControl_RTS>(
+                    [](KLS_Entity, KLSC_CameraControl_RTS& c)
+                    {
+                        c.m_InputMask |= k_CameraDragBit;
+                    });
+            }
+            return true;
+        }
+
+        bool Level_Game::onMMouseReleased(const KLS_Event& e)
+        {
+            if (ImGui::GetIO().WantCaptureMouse) return KLS_Level::onMMouseReleased(e);
+
+            m_Input.m_IsDraggingView = false;
+
+            if (auto* world = getECSWorld())
+            {
+                world->forEach<KLSC_CameraControl_RTS>(
+                    [](KLS_Entity, KLSC_CameraControl_RTS& c)
+                    {
+                        c.m_InputMask &= ~k_CameraDragBit;
+                    });
+            }
+            return true;
+        }
+
+        bool Level_Game::onMouseMoved(const KLS_Event& e)
+        {
+            if (ImGui::GetIO().WantCaptureMouse) return KLS_Level::onMouseMoved(e);
+
+            // Feed cursor position + drag deltas to every RTS camera control component.
+            // (For a single-camera game this is one entity; the loop is generic.)
+            auto* world = getECSWorld();
+            if (world)
+            {
+                world->forEach<KLSC_CameraControl_RTS>(
+                    [&](KLS_Entity, KLSC_CameraControl_RTS& c)
+                    {
+                        // Capture the previous cursor BEFORE overwriting it, so the
+                        // drag delta is non-zero.
+                        const int prevX = c.m_CursorX;
+                        const int prevY = c.m_CursorY;
+
+                        c.m_CursorX = e.Mouse.X;
+                        c.m_CursorY = e.Mouse.Y;
+
+                        // While the middle mouse button is held (bit set on press, cleared
+                        // on release), accumulate deltas for the camera pan. The RTS camera
+                        // system consumes and zeroes m_MouseDeltaX/Y each frame.
+                        if ((c.m_InputMask & k_CameraDragBit) != 0)
+                        {
+                            c.m_MouseDeltaX += static_cast<float>(e.Mouse.X - prevX);
+                            c.m_MouseDeltaY += static_cast<float>(e.Mouse.Y - prevY);
+                        }
+                    });
+            }
+
+            if (m_Input.m_IsDraggingBox)
+            {
+                m_Input.m_DragCurrent = glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y));
+            }
+
+            if (m_Input.m_IsDraggingView)
+            {
+                m_Input.m_ViewDragCurrent = glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y));
+            }
+
+            if (m_BuildingPlacement.m_IsActive)
+            {
+                auto* world = getECSWorld();
+                KLSC_Transform camTransform;
+                KLSC_Camera camComp;
+
+                if (world && world->getComponent(m_CameraEntity, camTransform) && world->getComponent(m_CameraEntity, camComp))
+                {
+                    ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+                    glm::vec4 viewport_rect(0.0f, 0.0f, mainViewport->Size.x, mainViewport->Size.y);
+
+                    KLS::KLS_WorldPos hit_pos;
+                    if (KLS::core::KLS_ECSInteraction::ScreenToTerrain(
+                        glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y)),
+                        viewport_rect, camTransform, camComp, m_TerrainMgr, hit_pos))
+                    {
+                        KLS_INFO("Ghost ray hit at ({}, {}) m", static_cast<float>(hit_pos.m_x) / KLS::COORD_SCALE, static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE);
+
+                        hit_pos.m_x = KLS::KLS_FloorDiv(hit_pos.m_x, KLS::COORD_SCALE) * KLS::COORD_SCALE;
+                        hit_pos.m_z = KLS::KLS_FloorDiv(hit_pos.m_z, KLS::COORD_SCALE) * KLS::COORD_SCALE;
+
+                        if (!m_BuildingPlacement.m_GhostEntity.isValid())
+                        {
+                            m_BuildingPlacement.m_GhostEntity = world->createEntity("ghost_building");
+                            const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
+                            KLSC_Mesh m;
+                            m.m_MeshAsset = GetMeshAsset(bdef->m_MeshPath);
+                            m.m_MaterialAsset = m_Assets.m_SoldierMaterial;
+                            world->setComponent(m_BuildingPlacement.m_GhostEntity, m);
+
+                            KLSC_Transform t;
+                            world->setComponent(m_BuildingPlacement.m_GhostEntity, t);
+
+                            KLSC_TransformOffset off;
+                            off.m_Offset[0] = bdef->m_ModelOffsetX;
+                            off.m_Offset[1] = bdef->m_ModelOffsetY;
+                            off.m_Offset[2] = bdef->m_ModelOffsetZ;
+                            world->setComponent(m_BuildingPlacement.m_GhostEntity, off);
+                        }
+
+                        KLSC_Transform t;
+                        if (world->getComponent(m_BuildingPlacement.m_GhostEntity, t))
+                        {
+                            const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
+                            t.m_Translation[0] = static_cast<float>(hit_pos.m_x) / KLS::COORD_SCALE;
+                            t.m_Translation[1] = GetTerrainHeight(t.m_Translation[0], static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE);
+                            t.m_Translation[2] = static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE;
+                            t.m_Scale[0] = bdef->m_ModelScale;
+                            t.m_Scale[1] = bdef->m_ModelScale;
+                            t.m_Scale[2] = bdef->m_ModelScale;
+                            world->setComponent(m_BuildingPlacement.m_GhostEntity, t);
+
+                            // Hovered cell follows the ghost's snapped position so the outline and ghost agree.
+                            m_Input.m_HoveredCellX = static_cast<int32_t>(std::floor(t.m_Translation[0]));
+                            m_Input.m_HoveredCellZ = static_cast<int32_t>(std::floor(t.m_Translation[2]));
+                            m_Input.m_HasHoveredCell = true;
+                        }
+
+                        const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
+                        int64_t half_x = (static_cast<int64_t>(bdef->m_SizeX) * KLS::COORD_SCALE) / 2;
+                        int64_t half_z = (static_cast<int64_t>(bdef->m_SizeZ) * KLS::COORD_SCALE) / 2;
+
+                        KLS::KLS_AABB bounds;
+                        bounds.m_min = KLS::KLS_WorldPos(hit_pos.m_x - half_x, 0, hit_pos.m_z - half_z);
+                        bounds.m_max = KLS::KLS_WorldPos(hit_pos.m_x + half_x, 0, hit_pos.m_z + half_z);
+
+                        const KLS::KLS_PlacementQuery placement = MakePlacementQuery();
+                        const KLS::KLS_PlacementResult placementResult = placement.TestFootprint(bounds);
+
+                        m_BuildingPlacement.m_GhostValidity = (placementResult.m_Block == KLS::KLS_PlaceBlock::None) ? 1.0f : 0.0f;
+                    }
+                    else
+                    {
+                        // Ray missed terrain (cursor off the loaded grid / over sky): hide the outline.
+                        m_Input.m_HasHoveredCell = false;
+                    }
+                }
+                return true;
+            }
+
+            // Always-visible hovered cell: when not placing, track the cursor with a fresh
+            // ScreenToTerrain hit, floored to a whole meter. A ray miss hides the outline.
+            {
+                auto* world = getECSWorld();
+                KLSC_Transform camTransform;
+                KLSC_Camera camComp;
+                if (world && world->getComponent(m_CameraEntity, camTransform) &&
+                    world->getComponent(m_CameraEntity, camComp))
+                {
+                    ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+                    glm::vec4 viewport_rect(0.0f, 0.0f, mainViewport->Size.x, mainViewport->Size.y);
+
+                    KLS::KLS_WorldPos hit_pos;
+                    if (KLS::core::KLS_ECSInteraction::ScreenToTerrain(
+                        glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y)),
+                        viewport_rect, camTransform, camComp, m_TerrainMgr, hit_pos))
+                    {
+                        m_Input.m_HoveredCellX = static_cast<int32_t>(KLS::KLS_FloorDiv(hit_pos.m_x, KLS::COORD_SCALE));
+                        m_Input.m_HoveredCellZ = static_cast<int32_t>(KLS::KLS_FloorDiv(hit_pos.m_z, KLS::COORD_SCALE));
+                        m_Input.m_HasHoveredCell = true;
+                    }
+                    else
+                    {
+                        m_Input.m_HasHoveredCell = false;
+                    }
+                }
+                else
+                {
+                    m_Input.m_HasHoveredCell = false;
+                }
+            }
+
+            return KLS_Level::onMouseMoved(e);
+        }
+
         bool Level_Game::HandleBuildingPlacementClick()
         {
             if (m_BuildingPlacement.m_GhostEntity.isValid() && m_BuildingPlacement.m_GhostValidity > 0.5f)
@@ -406,7 +463,7 @@ namespace KLS
 
             glm::vec3 ray_origin(camTransform.m_Translation[0], camTransform.m_Translation[1], camTransform.m_Translation[2]);
 
-            KLS_Entity picked = KLS::core::KLS_AOE_Interaction::PickEntityFromRay(world, ray_origin, ray_dir, 300.0f);
+            KLS_Entity picked = KLS::core::KLS_ECSInteraction::PickEntityFromRay(world, ray_origin, ray_dir, 300.0f);
             m_SelectedUnits.clear();
             if (picked.isValid())
             {

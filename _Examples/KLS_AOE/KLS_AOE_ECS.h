@@ -24,15 +24,22 @@ namespace KLS::core
         uint32_t m_DefId = 0;
     };
 
+    enum class KLS_BuildingState : uint8_t
+    {
+        Site,               // placed; no worker has arrived yet
+        UnderConstruction,  // a worker arrived and progress is advancing
+        Constructed,        // done, functional
+    };
+
+
     struct KLSC_Building
     {
         uint32_t m_DefId = 0;
-        uint64_t m_OccupancyReservation = 0;   // id returned by OccupancyManager::Reserve; 0 = none
-    };
+        uint64_t m_OccupancyReservation = 0;
 
-    struct KLSC_Selectable
-    {
-        uint8_t m_Reserved = 0;
+        KLS_BuildingState m_BuildState = KLS_BuildingState::Constructed;   // default = functional
+        float m_BuildProgress = 0.0f;    // 0..1
+        float m_BuildTime = 0.0f;        // total seconds for one worker; copied from def at placement
     };
 
     enum class KLS_UnitState : uint8_t

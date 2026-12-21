@@ -9,10 +9,12 @@
 #include <KLS_Core/KLS_Map2D/_Include/KLS_Navigation.h>
 #include <KLS_Core/KLS_Map2D/_Include/KLS_Modification.h>
 #include <KLS_Core/KLS_Map2D/_Include/KLS_Occupancy.h>
+#include <KLS_Core/KLS_Map2D/_Include/KLS_PlacementQuery.h>
 #include <KLS_Core/KLS_ImGui/_Include/KLS_ImGui.h>
 
 #include "KLS_AOE_CommandSystem.h"
 #include "KLS_AOE_GameDatabase.h"
+#include "KLS_AOE_GameState.h"
 
 #include <cstdint>
 #include <string>
@@ -23,17 +25,13 @@ namespace KLS
 {
     namespace core
     {
+        class KLS_AOE_GameHud;
+        class KLS_AOE_GameDebugOverlay;
+
         class Level_Game : public KLS_Level
         {
         public:
             static constexpr KLS::core::KLS_ViewId k_GameViewId = 1;
-
-            // Half-extent, in 1 m cells, of the debug overlays around the RTS camera target.
-            // Kept modest on purpose: the occupancy/placement overlays push two quads per
-            // cell (fill + outline) onto the foreground draw list; raising this well above
-            // 20 (e.g. 40) overflows ImGui's draw-list capacity and subsequent prims stop
-            // rendering.
-            static constexpr int32_t k_OverlayHalfExtent = 20;
 
             // ---------------------------------------------------------------------
             // Lifecycle
@@ -53,7 +51,10 @@ namespace KLS
             bool onEvent(const KLS_Event& event) override;
             bool onLMousePressed(const KLS_Event& e) override;
             bool onLMouseReleased(const KLS_Event& e) override;
+            bool onRMousePressed(const KLS_Event& e) override;
+            bool onRMouseReleased(const KLS_Event& e) override;
             bool onMMousePressed(const KLS_Event& e) override;
+            bool onMMouseReleased(const KLS_Event& e) override;
             bool onMouseMoved(const KLS_Event& e) override;
             bool onKeyDown(const KLS_Event& e) override;
             bool onKeyUp(const KLS_Event& e) override;
@@ -86,31 +87,10 @@ namespace KLS
             float GetTerrainHeight(float x, float z) const;
 
             // ---------------------------------------------------------------------
-            // GUI
+            // GUI (delegates to the HUD / debug-overlay classes)
             // ---------------------------------------------------------------------
             void ImGuiPreFrame(const double& elapsedtime) override;
-            void DrawCommandPanel();
-            void DrawUnitPortrait(const KLS::core::KLS_UnitDef* def, int count, bool isSelected);
             void OnCommandButtonClicked(const KLS::core::KLS_CommandDef& cmd);
-
-            void DrawResourceBar();
-            void DrawSelectionPanel();
-            void DrawCommandGrid(const KLS::core::KLS_UnitDef* primaryDef);
-            void DrawDebugEntityBounds();
-
-			bool m_RenderDebugInfo = false;
-
-            void DrawGhostOverlay();
-            void DrawRallyOverlay();
-            void DrawOccupancyDebugOverlay();
-            void DrawHoveredCellOutline();
-            void DrawSelectionRectangle();
-            bool BuildOverlayProjection(glm::mat4& out_vp, ImVec2& out_viewport_size) const;
-
-            // Shared placement/steepness test used by the ghost and the placement overlay
-            // so they can never disagree. True if any footprint corner has no terrain or
-            // the height spread across the footprint exceeds 1 m.
-            bool FootprintTooSteep(const KLS::KLS_AABB& bounds) const;
 
             // ---------------------------------------------------------------------
             // Asset access
@@ -118,51 +98,20 @@ namespace KLS
             KLS::core::KLS_AssetId GetMeshAsset(const std::string& meshPath);
             void preloadAssets();
 
+            KLS::KLS_PlacementQuery MakePlacementQuery() const
+            {
+                return KLS::KLS_PlacementQuery(m_TerrainMgr, m_OccupancyMgr);
+            }
+
         private:
             // ---------------------------------------------------------------------
-            // State groups
+            // State
             // ---------------------------------------------------------------------
-            struct AssetState
-            {
-                KLS::core::KLS_AssetId m_SoldierMesh;
-                KLS::core::KLS_AssetId m_SoldierMaterial;
-                KLS::core::KLS_AssetId m_BuildingMesh;
-                KLS::core::KLS_AssetId m_GuiMove;
-                std::unordered_map<std::string, KLS::core::KLS_AssetId> m_MeshCache;
-            };
+            KLS_AOE_AssetState m_Assets;
+            KLS_AOE_GuiResourceState m_GuiResources;
+            KLS_AOE_InputState m_Input;
+            KLS_AOE_BuildingPlacementState m_BuildingPlacement;
 
-            struct GuiResourceState
-            {
-                std::unordered_map<KLS::core::KLS_AssetId, ImTextureID> m_IconTextureTokens;
-            };
-
-            struct InputState
-            {
-                bool m_IsDraggingBox = false;
-                glm::vec2 m_DragStart = { 0.0f, 0.0f };
-                glm::vec2 m_DragCurrent = { 0.0f, 0.0f };
-
-                bool m_HasHoveredCell = false;
-                int32_t m_HoveredCellX = 0;
-                int32_t m_HoveredCellZ = 0;
-            };
-
-            struct BuildingPlacementState
-            {
-                bool m_IsActive = false;
-                uint32_t m_BuildingDefId = 0;
-                KLS::core::KLS_Entity m_GhostEntity = {};
-                float m_GhostValidity = 0.0f;
-            };
-
-            AssetState m_Assets;
-            GuiResourceState m_GuiResources;
-            InputState m_Input;
-            BuildingPlacementState m_BuildingPlacement;
-
-            // ---------------------------------------------------------------------
-            // Core gameplay state
-            // ---------------------------------------------------------------------
             KLS::KLS_TerrainManager* m_TerrainMgr = nullptr;
             KLS::KLS_ModificationManager* m_ModMgr = nullptr;
             KLS::KLS_NavigationManager* m_NavMgr = nullptr;
@@ -179,6 +128,10 @@ namespace KLS
             float m_TimeAccumulator = 0.0f;
 
             std::unordered_map<KLS::KLS_TerrainTileCoord, KLS::core::KLS_Entity> m_TerrainVisualEntities;
+
+            // HUD + debug overlay (created in create(), destroyed in cleanup()).
+            std::unique_ptr<KLS_AOE_GameHud> m_Hud;
+            std::unique_ptr<KLS_AOE_GameDebugOverlay> m_DebugOverlay;
 
             // ---------------------------------------------------------------------
             // Internal helpers

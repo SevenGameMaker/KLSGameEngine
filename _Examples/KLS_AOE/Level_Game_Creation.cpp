@@ -1,5 +1,5 @@
 #include "Level_Game.h"
-#include "KLS_TerrainMeshBuilder.h"
+#include <KLS_Core/KLS_Map2D/_Include/KLS_TerrainMeshBuilder.h>
 #include <KLS_Core/_Include/KLS_Logger.h>
 #include <KLS_Core/KLS_ECS/_Include/KLS_ECS.h>
 #include <KLS_Core/_Include/KLS_Application.h>
@@ -133,11 +133,18 @@ namespace KLS
             off.m_Offset[1] = def->m_ModelOffsetY;
             off.m_Offset[2] = def->m_ModelOffsetZ;
 
+            KLSC_PickBounds pb;
+            const float pick_r = std::max(def->m_Radius, 0.3f);
+            pb.m_HalfExtent[0] = pick_r;
+            pb.m_HalfExtent[1] = pick_r;
+            pb.m_HalfExtent[2] = pick_r;
+
             world->setComponent(e, t);
             world->setComponent(e, m);
             world->setComponent(e, u);
             world->setComponent(e, cmd);
             world->setComponent(e, off);
+            world->setComponent(e, pb);
             world->setComponent(e, KLSC_Selectable{});
 
             if (def->m_GatherRate > 0.0f)
@@ -234,10 +241,16 @@ namespace KLS
                     KLS::KLS_OccupancyCategory::NavigationObstacle);
             }
 
+            KLSC_PickBounds pb;
+            pb.m_HalfExtent[0] = 1.5f;
+            pb.m_HalfExtent[1] = 1.0f;
+            pb.m_HalfExtent[2] = 1.5f;
+
             world->setComponent(e, t);
             world->setComponent(e, off);
             world->setComponent(e, m);
             world->setComponent(e, node);
+            world->setComponent(e, pb);
             world->setComponent(e, KLSC_Selectable{});
             TrackEntity(e);
         }
@@ -254,6 +267,27 @@ namespace KLS
                 static_cast<int64_t>(x * KLS::COORD_SCALE), 0,
                 static_cast<int64_t>(z * KLS::COORD_SCALE)
             );
+
+            const int64_t half_x = (static_cast<int64_t>(bdef->m_SizeX) * KLS::COORD_SCALE) / 2;
+            const int64_t half_z = (static_cast<int64_t>(bdef->m_SizeZ) * KLS::COORD_SCALE) / 2;
+
+            KLS::KLS_AABB bounds;
+            bounds.m_min = KLS::KLS_WorldPos(buildPos.m_x - half_x, 0, buildPos.m_z - half_z);
+            bounds.m_max = KLS::KLS_WorldPos(buildPos.m_x + half_x, 0, buildPos.m_z + half_z);
+
+            // Validate against the same rule the ghost used, before any side effects.
+            // The terrain flatten below would otherwise mask a steep site (it would
+            // flatten the very slope the placement query checks for).
+            {
+                const KLS::KLS_PlacementQuery placement = MakePlacementQuery();
+                const KLS::KLS_PlacementResult placementResult = placement.TestFootprint(bounds);
+                if (placementResult.m_Block != KLS::KLS_PlaceBlock::None)
+                {
+                    KLS_WARN("placeBuilding: refusing '{}' at ({}, {}) m — blocked ({})",
+                        typeName, x, z, static_cast<int>(placementResult.m_Block));
+                    return false;
+                }
+            }
 
             // Flatten to the building's current center height, not to sea level (0).
             // Sample first, then flatten to that sampled height so the building
@@ -312,19 +346,17 @@ namespace KLS
             world->setComponent(building, m);
             world->setComponent(building, off);
 
-            int64_t half_x = (static_cast<int64_t>(bdef->m_SizeX) * KLS::COORD_SCALE) / 2;
-            int64_t half_z = (static_cast<int64_t>(bdef->m_SizeZ) * KLS::COORD_SCALE) / 2;
-
-            KLS::KLS_AABB bounds;
-            bounds.m_min = KLS::KLS_WorldPos(buildPos.m_x - half_x, 0, buildPos.m_z - half_z);
-            bounds.m_max = KLS::KLS_WorldPos(buildPos.m_x + half_x, 0, buildPos.m_z + half_z);
-
             b.m_OccupancyReservation = m_OccupancyMgr->Reserve(
                 KLS::KLS_EntityHandle(m_NextEntityId++, 1), bounds, 0, 0,
                 KLS::KLS_OccupancyCategory::NavigationObstacle);
-            KLS_WARN("placeBuilding: {} occupancy reservation id = {}", typeName, b.m_OccupancyReservation);
+
+            KLSC_PickBounds pb;
+            pb.m_HalfExtent[0] = 2.0f;
+            pb.m_HalfExtent[1] = 2.0f;
+            pb.m_HalfExtent[2] = 2.0f;
 
             world->setComponent(building, b);
+            world->setComponent(building, pb);
             world->setComponent(building, KLSC_Selectable{});
 
             KLSC_ProductionQueue pq;
@@ -382,7 +414,6 @@ namespace KLS
 
                 m_TerrainVisualEntities[coord] = e;
                 TrackEntity(e);
-                m_TerrainVisualEntities[coord] = e;
             }
         }
 

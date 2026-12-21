@@ -693,6 +693,50 @@ namespace KLS::core
             });
     }
 
+    // Blocked-cell callback for the free-cell searches: a candidate footprint is blocked if
+//  - another unit is currently standing inside it, or
+//  - another unit is Moving and its destination lies inside it (so two units spawned
+//    in quick succession don't both get the same rally cell as their destination).
+    bool KLS_CommandSystem::IsSpawnCellBlocked(const KLS::KLS_AABB& box, KLS_Entity ignore_entity) const
+    {
+        if (!m_World) return false;
+
+        const float min_x = static_cast<float>(box.m_min.m_x) / KLS::COORD_SCALE;
+        const float max_x = static_cast<float>(box.m_max.m_x) / KLS::COORD_SCALE;
+        const float min_z = static_cast<float>(box.m_min.m_z) / KLS::COORD_SCALE;
+        const float max_z = static_cast<float>(box.m_max.m_z) / KLS::COORD_SCALE;
+
+        bool blocked = false;
+
+        // Units currently standing in the box.
+        m_World->forEach<KLSC_Transform, KLSC_Unit>(
+            [&](KLS_Entity e, KLSC_Transform& t, KLSC_Unit&)
+            {
+                if (blocked || e == ignore_entity) return;
+                const float x = t.m_Translation[0];
+                const float z = t.m_Translation[2];
+                if (x >= min_x && x <= max_x && z >= min_z && z <= max_z)
+                    blocked = true;
+            });
+
+        if (blocked) return true;
+
+        // Cells that are another unit's current Move destination.
+        m_World->forEach<KLSC_Transform, KLSC_UnitCommand>(
+            [&](KLS_Entity e, KLSC_Transform&, KLSC_UnitCommand& c)
+            {
+                if (blocked || e == ignore_entity) return;
+                if (c.m_State != KLS_UnitState::Moving) return;
+
+                const float dx = static_cast<float>(c.m_Destination.m_x) / KLS::COORD_SCALE;
+                const float dz = static_cast<float>(c.m_Destination.m_z) / KLS::COORD_SCALE;
+                if (dx >= min_x && dx <= max_x && dz >= min_z && dz <= max_z)
+                    blocked = true;
+            });
+
+        return blocked;
+    }
+
     void KLS_CommandSystem::UpdateProduction(float delta_time)
     {
         if (!m_Db || !m_SpawnUnitCallback) return;
@@ -709,6 +753,8 @@ namespace KLS::core
         m_World->forEach<KLSC_ProductionQueue, KLSC_Transform, KLSC_Building>(
             [this, delta_time, &pendingSpawns](KLS_Entity entity, KLSC_ProductionQueue& pq, KLSC_Transform& buildingTransform, KLSC_Building& building)
             {
+                if (building.m_BuildState != KLS_BuildingState::Constructed) return;
+
                 if (pq.m_CurrentUnitDefId == 0)
                 {
                     if (pq.m_QueuedCount == 0) return;
@@ -733,17 +779,7 @@ namespace KLS::core
                 const float half_x_m = bdef ? (bdef->m_SizeX * 0.5f) : 2.0f;
                 const float half_z_m = bdef ? (bdef->m_SizeZ * 0.5f) : 2.0f;
 
-                const float spawn_x = buildingTransform.m_Translation[0] + half_x_m + 1.0f;
-                const float spawn_z = buildingTransform.m_Translation[2] + half_z_m + 1.0f;
-
-                KLS_Entity spawned = m_SpawnUnitCallback(udef->m_Name, spawn_x, spawn_z);
-                if (!spawned.isValid())
-                {
-                    pq.m_CurrentUnitDefId = 0;
-                    pq.m_Progress = 0.0f;
-                    return;
-                }
-
+                // Rally point in metres (fall back to the building centre + offset if none).
                 float rally_x_m, rally_z_m;
                 if (pq.m_HasRallyPoint)
                 {
@@ -756,6 +792,94 @@ namespace KLS::core
                     rally_z_m = buildingTransform.m_Translation[2] + half_z_m + 4.0f;
                 }
 
+                const float bx = buildingTransform.m_Translation[0];
+                const float bz = buildingTransform.m_Translation[2];
+                const float exit_margin = 1.0f;
+
+                // Candidate exit points: one just outside each side of the footprint.
+                struct ExitSide { float m_x; float m_z; };
+                const ExitSide sides[4] = {
+                    { bx + half_x_m + exit_margin, bz },   // east
+                    { bx - half_x_m - exit_margin, bz },   // west
+                    { bx, bz + half_z_m + exit_margin },   // north (+Z)
+                    { bx, bz - half_z_m - exit_margin }    // south (-Z)
+                };
+
+                // The rally-facing side is the preferred one; scoring picks whichever side
+                // ends up closest to the rally once the free-cell snap is applied.
+                const float rally_dx = rally_x_m - bx;
+                const float rally_dz = rally_z_m - bz;
+                const int preferred_side = (std::abs(rally_dx) >= std::abs(rally_dz))
+                    ? (rally_dx >= 0.0f ? 0 : 1)   // east / west
+                    : (rally_dz >= 0.0f ? 2 : 3);  // north / south
+
+                float spawn_x = sides[preferred_side].m_x;
+                float spawn_z = sides[preferred_side].m_z;
+                bool have_spawn = false;
+                float best_score = std::numeric_limits<float>::max();
+
+                if (m_OccupancyMgr)
+                {
+                    // Search each side for a free cell near the exit point and pick the
+                    // candidate whose free cell is closest to the rally. The preferred
+                    // (rally-facing) side wins ties.
+                    for (int s = 0; s < 4; ++s)
+                    {
+                        const int64_t cx = static_cast<int64_t>(sides[s].m_x * KLS::COORD_SCALE);
+                        const int64_t cz = static_cast<int64_t>(sides[s].m_z * KLS::COORD_SCALE);
+
+                        // Full nav-cell footprint so the search agrees with per-cell walkability.
+                        const int64_t wr = KLS::NAV_GRID_CELL_SIZE_UNITS / 2;
+                        KLS::KLS_AABB footprint;
+                        footprint.m_min = KLS::KLS_WorldPos(cx - wr, 0, cz - wr);
+                        footprint.m_max = KLS::KLS_WorldPos(cx + wr, 0, cz + wr);
+
+                        const auto isBlocked = [this](const KLS::KLS_AABB& box) -> bool
+                            {
+                                return IsSpawnCellBlocked(box, KLS_Entity{});
+                            };
+
+                        KLS::KLS_WorldPos found;
+                        if (!m_OccupancyMgr->FindNearestFreeCell(footprint, 4, found, isBlocked))
+                            continue;
+
+                        const float fx = static_cast<float>(found.m_x) / KLS::COORD_SCALE;
+                        const float fz = static_cast<float>(found.m_z) / KLS::COORD_SCALE;
+                        const float dx = fx - rally_x_m;
+                        const float dz = fz - rally_z_m;
+                        float score = std::sqrt(dx * dx + dz * dz);
+                        // Slight preference for the rally-facing side on ties.
+                        if (s == preferred_side) score -= 0.5f;
+
+                        if (score < best_score)
+                        {
+                            best_score = score;
+                            spawn_x = fx;
+                            spawn_z = fz;
+                            have_spawn = true;
+                        }
+                    }
+                }
+
+                // If no free cell was found on any side, fall back to the raw exit point of
+                // the rally-facing side. The unit is still outside the footprint, so it can
+                // path out on its own.
+                if (!have_spawn)
+                {
+                    spawn_x = sides[preferred_side].m_x;
+                    spawn_z = sides[preferred_side].m_z;
+                }
+
+                KLS_Entity spawned = m_SpawnUnitCallback(udef->m_Name, spawn_x, spawn_z);
+                if (!spawned.isValid())
+                {
+                    pq.m_CurrentUnitDefId = 0;
+                    pq.m_Progress = 0.0f;
+                    return;
+                }
+
+                // Destination free-cell search: nudge the rally point to the nearest cell
+                // that is neither occupied nor another unit's Move destination.
                 KLS::KLS_WorldPos free_center;
                 free_center.m_x = static_cast<int64_t>(rally_x_m * KLS::COORD_SCALE);
                 free_center.m_y = 0;
@@ -770,24 +894,9 @@ namespace KLS::core
                     footprint.m_max = KLS::KLS_WorldPos(free_center.m_x + r_units, 0, free_center.m_z + r_units);
 
                     KLS::KLS_WorldPos found_center;
-                    const auto isBlocked = [this](const KLS::KLS_AABB& box) -> bool
+                    const auto isBlocked = [this, spawned](const KLS::KLS_AABB& box) -> bool
                         {
-                            if (!m_World) return false;
-                            const float min_x = static_cast<float>(box.m_min.m_x) / KLS::COORD_SCALE;
-                            const float max_x = static_cast<float>(box.m_max.m_x) / KLS::COORD_SCALE;
-                            const float min_z = static_cast<float>(box.m_min.m_z) / KLS::COORD_SCALE;
-                            const float max_z = static_cast<float>(box.m_max.m_z) / KLS::COORD_SCALE;
-                            bool blocked = false;
-                            m_World->forEach<KLSC_Transform, KLSC_Unit>(
-                                [&](KLS_Entity, KLSC_Transform& t, KLSC_Unit&)
-                                {
-                                    if (blocked) return;
-                                    const float x = t.m_Translation[0];
-                                    const float z = t.m_Translation[2];
-                                    if (x >= min_x && x <= max_x && z >= min_z && z <= max_z)
-                                        blocked = true;
-                                });
-                            return blocked;
+                            return IsSpawnCellBlocked(box, spawned);
                         };
 
                     if (m_OccupancyMgr->FindNearestFreeCell(footprint, 6, found_center, isBlocked))
@@ -834,4 +943,5 @@ namespace KLS::core
             }
         }
     }
+
 }

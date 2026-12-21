@@ -1,192 +1,389 @@
-KLSGameEngine — AoE4 RTS Gameplay Handoff (v7)
-Current State Summary
+KLS_AOE — Construction, Command Queue, Resource Retarget: Final Handoff
 
-The world infrastructure is complete (KLS_Core/KLS_Map2D/). The gameplay layer in examples/kls_AOE/ is functional end-to-end:
+All open questions resolved. This is the design to implement tomorrow.
+Decisions locked in this round
+#	Question	Decision
+1	Drop carried on replace?	Yes — a replace command clears m_CarriedAmount / m_CarriedType (and hides the carry marker). Matches AoE.
+2	Gather completion for the queue	Until depleted — gather loops node→drop-off→node until the node depletes; retarget tries a nearby node of the same type; only when that also fails (or carried is empty) does the gather order complete and the queue advance.
+3	Site HUD text	Yes — "Waiting for builder" for Site; progress bar for UnderConstruction.
+4	Build times	Per-building-type m_BuildTime (already on KLS_BuildingDef). TC 15 s, Barracks 10 s (set explicitly in InitializeDefaults). Same pattern for units: KLS_UnitDef::m_BuildTime — Worker 1 s, Soldier 3 s (set in InitializeDefaults). One-worker time; multiple workers stack.
+5	UpdateBuilding range check	Include; re-path on fail. Worker out of range → re-path to the approach cell; if no path → Idle.
 
-    Data-driven definitions via KLS_Registry. Game content database implements KLSI_GameDatabase, registered with the app. Engine calls initialize(app) at end of postCreate() and shutdown() at start of cleanup().
+Also confirmed from the earlier round (unchanged):
 
-    Economy loop: Workers right-click a resource node → path → gather → global KLS_PlayerResources. UI reflects totals live.
+    Three states: Site → UnderConstruction → Constructed. Site → UnderConstruction on first worker arrival (path done at approach).
 
-    Movement: Formation-based group move, hierarchical A* pathfinding, terrain height tracking (units follow elevation).
+    Site visual = the building's own mesh at m_ModelScale * 0.2; construction grows 0.2 → 1.0; constructed = m_ModelScale. Constants k_SiteScaleFraction = 0.2, k_ConstructStartFraction = 0.2 (equal — no pop).
 
-    Placement: Ghost preview with terrain-aligned red/green box, terrain flattening (to the sampled center height, not sea level), NavigationObstacle occupancy reservation, mesh from m_MeshPath, KLSC_Selectable tag so the placed building is selectable.
+    All building visual scaling is m_ModelScale-relative. One writer: WriteBuildingVisualScale.
 
-    Selection: Ray-distance pick against entity bounds. All entity types pickable via KLSC_Selectable. Click + drag-box. Buildings and resources selectable.
+    Build rate = dt / m_BuildTime per worker; multiple workers stack. No new unit stat.
 
-    Type-aware GUI: DrawSelectionPanel groups by def ID and dispatches by component. DrawCommandGrid uses the ImGui token system for icon buttons, text fallback.
+    placeBuilding returns KLS_Entity; HandleBuildingPlacementClick queues Build to m_SelectedUnits.
 
-    Production: KLSC_ProductionQueue (max 5) + UpdateProduction ticks progress, spawns at building edge, finds a free spot near the rally via KLS_OccupancyManager::FindNearestFreeCell with an AnyUnitWithin filter, and queues a Move command to that spot. Spawn-at-rally with free-spot search works — workers fan out around the rally point instead of stacking.
+    Gates: UpdateProduction + FindNearestDropOff require Constructed; command grid empty while unconstructed; selection panel shows progress.
 
-    Terrain visuals: KLS_TerrainMeshBuilder builds heightfield geometry (3 LODs per submesh) and registers via registerRuntimeAsset after setStatus(KLSAS_LOADED).
+    Node-depleted retarget: same resource type, radius 15 m, keep carried, re-path to the new node's approach; fallback to existing behaviour if none.
 
-    ImGui icons: opaque token system. KLS_ImGui::registerTexture(gpuTex) → resource set + token; resolver in frame() looks up m_TextureResources; unregisterTextureResource releases. Level_Game::m_IconImGuiTokens caches tokens per KLS_AssetId.
+    Command queue: KLS_UnitOrder (POD) + KLSC_UnitCommandQueue (POD, fixed array, MAX_PENDING 8); replace clears queue + aborts current + drops carried; append pushes; advance pops next when current Idle; Shift = append (right-click and command buttons); Stop always replaces (shift ignored); Train stays on KLSC_ProductionQueue.
 
-    World query layer: KLS_AOE_WorldQuery — FindNearest, FindAllInRadius, FindNearestResource, FindNearestDropOff, AnyUnitWithin. KLS_BuildingDef::m_AcceptsResources bitmask (1=Gold, 2=Wood, 4=Food); TownCenter default 0b111.
+    Patrol: deferred (order type reserved in the enum, no state machine yet).
 
-    Vulkan driver: ensureTextureDescriptor guards with ensureQuadResources(); writeTexture calls ensureTextureDescriptor(destination) at the end. Every GPU texture gets a descriptor set on upload.
+    Damage scale: deferred (needs health component); hook is WriteBuildingVisualScale.
 
-    Occupancy grid ownership: KLS_OccupancyManager::m_grid is now KLS_Grid m_grid (by value, not const KLS_Grid&) — fixed a dangling-reference bug where the local occ_grid in Level_Game::create was destroyed after create() returned.
+    Animations: nothing now; KLS_UnitState is the source an animation system reads.
 
-    Raycast fix: ScreenToTerrain resets have_prev = false on Unavailable tiles and requires have_prev && for the hit test, preventing stale prev_diff false hits. Snap in onMouseMoved uses KLS_FloorDiv instead of truncating /.
+    KLS_CommandSystem variant-payload split: later, separate pass — do not fold into this work.
 
-Locked Rules & Conventions
+1. Building lifecycle
+Component changes — KLS_AOE_ECS.h
+cpp
 
-    Engine includes: <KLS_Core/KLS_Map2D/_Include/KLS_File.h>
+enum class KLS_BuildingState : uint8_t
+{
+    Site,               // placed; no worker has arrived yet
+    UnderConstruction,  // a worker arrived and progress is advancing
+    Constructed,        // done, functional
+};
 
-    Game includes: #include "SomeFile.h"
+struct KLSC_Building
+{
+    uint32_t m_DefId = 0;
+    uint64_t m_OccupancyReservation = 0;
 
-    ECS access: level->getECSWorld(). Entity names must be unique.
+    KLS_BuildingState m_BuildState = KLS_BuildingState::Constructed;   // default = functional
+    float m_BuildProgress = 0.0f;    // 0..1
+    float m_BuildTime = 0.0f;        // total seconds for one worker; copied from def at placement
+};
 
-    Camera: ImGui::GetMainViewport() for viewport rects. Y-up right-handed. Forward = q * (0,0,-1).
+struct KLSC_UnitCommand
+{
+    // ... existing fields ...
+    KLS_Entity m_TargetBuildingEntity = {};   // Build order: which building the worker is building
+};
 
-    Input: if (ImGui::GetIO().WantCaptureMouse) return false; at the top of every mouse handler.
+Default Constructed for backward compatibility (any building created without the site flow is immediately functional).
+WriteBuildingVisualScale — the single scale writer
+cpp
 
-    Tick rate: 20Hz inside Level_Game::preFrame() → m_CmdSys->Tick(0.05f).
+void KLS_CommandSystem::WriteBuildingVisualScale(
+    KLS_Entity building, KLSC_Building& b, KLSC_Transform& t, const KLS_BuildingDef& bdef);
 
-    No exceptions. json::parse(str, nullptr, false) + j.is_discarded().
+Computes t.m_Scale = bdef.m_ModelScale * fraction, where fraction is:
 
-    Visual offsets: KLSC_TransformOffset applied only at entity creation. Never during simulation.
+    Site → k_SiteScaleFraction (0.2)
 
-    Transform scale: m_ModelScale applied to KLSC_Transform.m_Scale. Ghost and placed building share the scale from KLS_BuildingDef.
+    UnderConstruction → lerp(k_ConstructStartFraction, 1.0f, m_BuildProgress) (0.2 → 1.0)
 
-    Entity ownership: every spawn goes through TrackEntity(e). unload() destroys all m_OwnedEntities. Camera is NOT tracked (app-owned).
+    Constructed → 1.0f
 
-    No KLSC_Unit on buildings/resources. Move/gather commands silently no-op for entities without KLSC_Unit.
+No absolute scale anywhere — everything relative to m_ModelScale. The KLSC_TransformOffset (model offset) is untouched. Construction calls this helper every tick while growing; a future damage system will call it too (the helper will compose construction + health fractions). Nobody else writes t.m_Scale for buildings.
 
-    No occupancy writes for units. Occupancy = static blockers only (buildings, resources). Unit spacing at spawn uses the AnyUnitWithin filter; movement spacing is v2 local avoidance (deferred).
+Constants on KLS_CommandSystem (or a small shared header):
+cpp
 
-    ImGui textures: ImTextureID is an opaque token from KLS_ImGui::registerTextureResource / registerTexture, not a VkDescriptorSet.
+static constexpr float k_SiteScaleFraction = 0.2f;
+static constexpr float k_ConstructStartFraction = 0.2f;
 
-    Command icon resolution: ResolveCommandIcons converts m_IconAssetPath → KLS_AssetId (KLSAT_TEXTURE_CPU — the source type, not GPU) → getAssetById for the runtime UUID → derived->request(KLSAT_TEXTURE_GPU, ...) for the derived GPU texture. Commands without an icon path leave m_IconDerivedUuid = 0 and use the text button.
+placeBuilding changes (Level_Game_Creation.cpp)
 
-    Grid ownership: KLS_OccupancyManager stores KLS_Grid by value. KLS_DynamicSpatialIndex still stores const KLS_Grid& m_grid — same dangling-reference hazard (see Next Steps).
+    Signature: bool placeBuilding(...) → KLS_Entity placeBuilding(const std::string& typeName, float x, float z); returns the created building entity, {} on failure.
 
-    Spawn-at-rally: KLSC_ProductionQueue has m_RallyPoint + m_HasRallyPoint. placeBuilding sets default rally = buildPos + (halfSize + 4m). SpawnUnitCallback returns KLS_Entity. UpdateProduction spawns at edge → FindNearestFreeCell (radius 6, AnyUnitWithin filter) → QueueMoveCommand.
+    After entity creation + occupancy reserve:
+    cpp
 
-Files (current state)
-Gameplay
+    b.m_BuildState    = (bdef->m_BuildTime > 0.0f) ? KLS_BuildingState::Site : KLS_BuildingState::Constructed;
+    b.m_BuildProgress = 0.0f;
+    b.m_BuildTime     = bdef->m_BuildTime;
 
-    KLS_AOE_ECS.h — KLSC_Unit, KLSC_UnitCommand, KLSC_Building, KLSC_ResourceNode, KLSC_Gatherer, KLSC_Selectable, KLSC_ProductionQueue (with m_RallyPoint/m_HasRallyPoint), KLSC_TransformOffset, KLSC_PlayerOwner.
+    Transform scale: bdef->m_ModelScale * (b.m_BuildState == Site ? KLS_CommandSystem::k_SiteScaleFraction : 1.0f).
 
-    KLS_AOE_DataDefinitions.h — KLS_UnitDef, KLS_BuildingDef (incl. m_AcceptsResources), KLS_ResourceDef, KLS_CommandDef (with m_IconAssetPath, m_TargetBuildingName, m_TargetUnitName), all inherit KLSI_Definition.
+    Everything else (flatten, terrain refresh, occupancy reservation, KLSC_PickBounds, KLSC_ProductionQueue with rally) as now.
 
-    KLS_AOE_Registry.h — KLSI_Definition + KLS_Registry (ForEachOfTypeMutable).
+    Return building.
 
-    KLS_AOE_GameDatabase.h/.cpp — implements KLSI_GameDatabase; defaults, JSON loader, ResolveAssetPaths, ResolveCommandIcons.
+HandleBuildingPlacementClick (Level_Game_Events.cpp)
+cpp
 
-    KLS_AOE_Formation.h/.cpp — grid formation math.
+const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
+if (bdef)
+{
+    KLS_Entity building = placeBuilding(bdef->m_Name, x, z);
+    if (building.isValid())
+        m_CmdSys->QueueBuildCommand(m_SelectedUnits, building);
+}
 
-    KLS_AOE_CommandSystem.h/.cpp — Move, Stop, Gather, Train commands. SetOccupancyManager. UpdateProduction spawn-at-rally with free-spot search.
+m_SelectedUnits are the workers at that moment (Build is a Worker command). If the player selected no workers (edge case), QueueBuildCommand does nothing — the site sits in Site until someone builds it.
+Gates
 
-    KLS_AOE_Interaction.h/.cpp — ScreenToTerrain (with have_prev fix), PickEntityFromRay, PickUnitAtPosition.
+    UpdateProduction: if (building.m_BuildState != KLS_BuildingState::Constructed) return; — first line in the forEach<KLSC_ProductionQueue, KLSC_Transform, KLSC_Building> lambda.
 
-    KLS_AOE_WorldQuery.h/.cpp — FindNearest, FindAllInRadius, FindNearestResource, FindNearestDropOff, AnyUnitWithin.
+    FindNearestDropOff (KLS_AOE_WorldQuery.cpp): predicate adds building.m_BuildState == KLS_BuildingState::Constructed.
 
-    KLS_TerrainMeshBuilder.h/.cpp — heightfield → KLS_Mesh_CPU → registerRuntimeAsset.
+    HUD selection panel: for a building Group with !m_Constructed → ImGui::Text("Waiting for builder") if m_BuildState == Site, else ImGui::ProgressBar(m_BuildProgress). (Group gains float m_BuildProgress, uint8_t m_BuildState — filled from the entity's KLSC_Building when building the groups.)
 
-    Level_Game.h, Level_Game.cpp, Level_Game_Creation.cpp, Level_Game_Events.cpp, Level_Game_GUI.cpp — split by concern. Level_Game::m_IconImGuiTokens caches icon tokens. spawnUnitAt returns KLS_Entity; spawnUnit delegates.
+    HUD command grid: when primaryBuildingDef and the primary selected building is not Constructed → return early (no train buttons).
 
-Engine (changes from earlier sessions)
+Build times — KLS_AOE_GameDatabase.cpp::InitializeDefaults
 
-    KLS_Core/_Include/KLS_GameDatabase.h — KLSI_GameDatabase interface.
+    Buildings: TC m_BuildTime = 15.0f; Barracks m_BuildTime = 10.0f (explicit; the def default 15 is overridden per building).
 
-    KLS_Core/_Include/KLS_Application.h — SetGameDatabase, GetGameDatabase, m_GameDatabase.
+    Units: Worker m_BuildTime = 1.0f; Soldier m_BuildTime = 3.0f.
 
-    KLS_Core/KLS_ImGui/_Include/KLS_ImGui.h + .cpp — m_TextureResources, m_TextureTokenCache, m_NextTextureToken, registerTexture, registerTextureResource, unregisterTextureResource; resolver in frame(); cleanup() releases registered resources before the pipeline.
+    LoadFromFile should also read build_time for units and buildings if present (JSON-tunable) — add to the existing units / buildings loops.
 
-    KLS_Core/KLS_Driver/KLS_Driver_Vulkan/_Source/KLS_Driver_Vulkan.cpp — ensureTextureDescriptor guards with ensureQuadResources(); writeTexture calls ensureTextureDescriptor(destination) at the end.
+2. Worker build flow
+New command
 
-    KLS_Core/KLS_Map2D/_Include/KLS_Occupancy.h — m_grid changed from const KLS_Grid& to KLS_Grid (by value) — fixed dangling reference.
+KLS_Command::Type → add Build:
+cpp
 
-    KLS_Core/KLS_Map2D/_Source/KLS_Occupancy.cpp — FindNearestFreeCell with spiral scan, extra-blocked filter.
+enum class Type { Move, Stop, Gather, Train, Build } m_Type;
 
-Next Steps (implementation order)
+KLS_Command → add KLS_Entity m_TargetBuildingEntity = {};.
 
-    Fix KLS_DynamicSpatialIndex grid ownership. Same bug pattern as occupancy: const KLS_Grid& m_grid → KLS_Grid m_grid in KLS_DynamicSpatialIndex (header + constructor). Not currently triggered (the spatial index isn't wired into Level_Game), but it's a latent dangling reference. Do it before wiring the spatial index in.
+KLS_CommandSystem:
+cpp
 
-    Terrain mesh refresh after ModifyElevation. After placeBuilding flattens the terrain at the build site, the visible terrain mesh was baked at load and still shows the pre-flatten heights — the building appears slightly above/below the visible surface. Fix: after ModifyElevation, rebuild the affected terrain tiles' meshes (KLS_TerrainMeshBuilder::CreateRuntimeMeshAsset with the updated heightfield) and swap the KLSC_Mesh asset on the terrain-visual entities for those tiles. The tile(s) affected are those overlapping the flatten radius (8m around the build site). Track the terrain-visual entities in a KLS_TerrainTileCoord → KLS_Entity map on Level_Game so the swap can find them.
+void QueueBuildCommand(const std::vector<KLS_Entity>& entities, KLS_Entity building_entity);
 
-    Gather-return loop. Currently workers deposit to the global resource counter at the resource node. In a real RTS, the worker carries up to m_CarryCapacity, walks to the nearest drop-off (KLS_WorldQuery::FindNearestDropOff), deposits, and returns to the resource until depleted (m_RemainingAmount <= 0). Add a Gathering sub-state (GoingToResource / Harvesting / ReturningToDropOff / Depositing) to KLSC_UnitCommand. Use FindNearestDropOff(world, db, pos, type) for the return trip.
+ProcessCommands — Build branch
 
-    Player-selectable rally. Right-click with a building selected sets m_RallyPoint (m_HasRallyPoint = true). In onMMousePressed: if the primary selected entity is a building with a KLSC_ProductionQueue, raycast to terrain and set pq.m_RallyPoint — don't issue a Move. (Selection of buildings already works; this makes rally configurable.)
+For each worker entity: read the building's KLSC_Transform + KLSC_Building; building def from m_Db->GetBuildingDef(b.m_DefId); footprint half-extents from bdef->m_SizeX / m_SizeZ; approach cell via FindNearestFreeCell around building centre + (half_x + 1.5, 0, 0) with full-nav-cell footprint (wr = NAV_GRID_CELL_SIZE_UNITS / 2) and the unit-blocked callback (same pattern as ReturningToDropOff); FindPath(worker start → approach); set:
+cpp
 
-    Combat. KLSC_Health, KLSC_Attack, right-click enemy to attack (walk into range, deal damage on interval), destroy entity at 0 health. KLS_WorldQuery::FindNearest with an enemy filter, or pick-under-cursor.
+unitCmd.m_State = KLS_UnitState::Building;
+unitCmd.m_TargetBuildingEntity = building;
+unitCmd.m_PathLength = min(path.size(), MAX_PATH_WAYPOINTS);
+unitCmd.m_Path = path;
+unitCmd.m_CurrentPathIndex = (m_PathLength > 1) ? 1 : m_PathLength;
 
-    Fog of War. Gameplay-layer visibility grid (ADR-018): a KLS_VisibilityGrid on Level_Game tracking per-player visible cells, driven by unit m_SightRadius. The world spatial index is not filtered — the fog system consumes the query results and filters per player.
+No path → KLS_WARN, continue (worker stays Idle).
+UpdateMovement guard
 
-    Deferred refactor: move the icon token cache into KLS_DerivedAssetManager (was discussed). The game currently caches KLS_AssetId → ImTextureID in Level_Game::m_IconImGuiTokens. Hot-reloading a texture invalidates the token (the derived GPU texture rebuilds → new descriptor set → the cached token resolves to the old resource set). The right home is KLS_DerivedAssetManager::GetImGuiTextureId(KLS_UUID), with invalidation in rebuild(...). Not urgent while icons are static, but must be done before hot-reload testing.
+Add && cmd.m_State != KLS_UnitState::Building — the worker walks to the approach under the Building state. When the path is exhausted and state is Building, UpdateMovement does nothing (no Idle transition — UpdateBuilding owns that).
+UpdateBuilding(float delta_time) — new state machine
 
-Open Decisions (none — defaults locked)
+Called in KLS_CommandSystem::Tick — order: ProcessCommands → UpdateMovement → UpdateGathering → UpdateBuilding → UpdateProduction.
+text
 
-    FindNearestFreeCell filter: std::function<bool(const KLS_AABB&)>; AnyUnitWithin from KLS_WorldQuery.
+forEach<KLSC_Unit, KLSC_Transform, KLSC_UnitCommand>:
+  if cmd.m_State != Building → skip
+  if !cmd.m_TargetBuildingEntity.isValid() → Idle, skip
+  read bT (KLSC_Transform), b (KLSC_Building) on the building
+  if building missing → Idle, skip
+  bdef = m_Db->GetBuildingDef(b.m_DefId); if !bdef → Idle, skip
 
-    Spawn radius search: 6 cells (6m) around the rally.
+  path_done = (m_PathLength == 0) || (m_CurrentPathIndex >= m_PathLength)
+  if !path_done → return   // UpdateMovement is walking the worker to the approach
 
-    Default rally: buildPos + (halfSize + 4m).
+  // --- Worker is at the approach cell. Range check: still near the footprint? ---
+  //   in_range = dist(worker, building centre) <= max(half_x, half_z) + unit.m_Radius + 1.5 m
+  //   if !in_range:
+  //       re-path to the approach cell (same approach-cell + FindPath logic as ProcessCommands Build)
+  //       if a path is found → set path fields, return
+  //       else → worker Idle, clear target, return
 
-    Icon asset type: KLSAT_TEXTURE_CPU (source).
+  // --- First arrival flips Site → UnderConstruction ---
+  if b.m_BuildState == Site → b.m_BuildState = UnderConstruction
 
-    Derived GPU lookup: derived->request(...) returns the derived UUID; use that (not the source UUID) for getStatus/get.
+  // --- Advance progress ---
+  if b.m_BuildState == UnderConstruction:
+      b.m_BuildProgress += delta_time / max(b.m_BuildTime, 0.001f)
+      if b.m_BuildProgress >= 1.0f:
+          b.m_BuildProgress = 1.0f
+          b.m_BuildState = Constructed
+      WriteBuildingVisualScale(building, b, bT, *bdef)
+      setComponent(building, b); setComponent(building, bT)
 
-Known Fixes Applied (cumulative)
+  // --- Worker done when the building is constructed ---
+  if b.m_BuildState == Constructed:
+      cmd.m_State = Idle; cmd.m_TargetBuildingEntity = {}
+      setComponent(worker, cmd)
 
-    ImGui WantCaptureMouse guard on mouse handlers.
+Multiple workers: all of them in Building state at the approach advance progress — they stack (N × dt / m_BuildTime). The Site → UnderConstruction flip happens once (first arrival). The range check + re-path means a worker nudged away (e.g. pushed off the approach) walks back instead of building from afar.
+3. Node-depleted retarget + StartGoingToResource helper
+Helper — KLS_CommandSystem::StartGoingToResource
+cpp
 
-    Unique entity names (Flecs).
+bool StartGoingToResource(KLSC_UnitCommand& cmd, const KLSC_Unit& unit,
+                          const KLSC_Transform& transform, KLS_Entity resourceEntity);
 
-    Camera raycast uses basis vectors (q * (0,0,-1)).
+Does: read resource's KLSC_Transform → resPos; approach cell via FindNearestFreeCell around resPos (full-nav-cell footprint wr = NAV_GRID_CELL_SIZE_UNITS / 2, unit-blocked callback); FindPath(worker start → approach); on success set m_Destination = approach, m_Path/m_PathLength/m_CurrentPathIndex = (len>1)?1:len, m_GatherPhase = GoingToResource, m_TargetResourceEntity = resourceEntity, m_GatherTimer = 0. Returns false if no path.
 
-    Ghost box samples terrain height at 4 corners.
+Used by (replaces the four duplicated blocks):
 
-    Ghost validity: occupancy NavigationObstacle + terrain slope variance.
+    ProcessCommands Gather branch
 
-    KLSC_TransformOffset applied at creation only.
+    Depositing → GoingToResource leg
 
-    Runtime mesh registration: setStatus(KLSAS_LOADED) before registerRuntimeAsset.
+    ReturningToDropOff's debug-only branch (KLS_AOE_DEBUG_DEPOSIT_WITHOUT_DROPOFF)
 
-    Terrain mesh: 3 LODs per submesh, same index range.
+    node-depleted retarget (new)
 
-    TrackEntity ownership — unload() destroys only owned entities; camera app-owned.
+UpdateGathering → Harvesting — node depleted
 
-    ensureTextureDescriptor guards with ensureQuadResources(); writeTexture calls it at the end.
+Current code destroys the node when m_RemainingAmount <= 0. Change to:
 
-    ImGui icons use tokens (KLS_ImGui::registerTexture), not raw VkDescriptorSet. Level_Game caches tokens per KLS_AssetId.
+    Before destroying: capture nodePos (from the resource's KLSC_Transform), nodeType = node.m_Type.
 
-    Icon asset type KLSAT_TEXTURE_CPU (not KLSAT_TEXTURE_GPU) at resolution.
+    Destroy the node (release m_OccupancyReservation, destroyEntity).
 
-    Derived GPU texture: use the derived UUID from request(), not the source UUID.
+    Retarget: KLS_Entity next = KLS_WorldQuery::FindNearestResource(m_World, nodePos, nodeType, k_GatherRetargetRadius) with k_GatherRetargetRadius = 15.0f.
 
-    ResolveCommandIcons skips request() for commands with empty m_IconAssetPath.
+    If next.isValid():
 
-    KLS_OccupancyManager::m_grid changed to by-value KLS_Grid (fixed dangling reference → fixed the 977,172m free-spot garbage).
+        keep m_CarriedAmount / m_CarriedType;
 
-    ScreenToTerrain resets have_prev = false on Unavailable tiles; hit test requires have_prev && (prevents stale prev_diff false hits from producing huge coordinates).
+        if (StartGoingToResource(cmd, unit, transform, next)) return; — worker walks to the new node's approach and harvests there.
 
-    onMouseMoved snap uses KLS_FloorDiv instead of truncating division.
+        (If StartGoingToResource fails → fall through to the fallback below.)
 
-    placeBuilding samples terrain height before ModifyElevation, then flattens to that sampled height (was flattening to 0 then re-sampling → building at 0 while terrain was elsewhere → "above terrain").
+    Fallback (no retarget node, or no path): carried > 0 → ReturningToDropOff; else Idle / GatherPhase = None.
 
-    placeBuilding sets KLSC_Selectable{} on the building (was missing → couldn't select the placed building).
+The retarget is the "until depleted" semantics: a gather order doesn't complete at the first depleted node — it hops to the next nearby node of the same type; it completes only when there's no retarget node / no path and the worker ends Idle (with whatever fallback).
+4. Command queue (per-unit pending orders)
 
-    KLSC_ProductionQueue has m_RallyPoint/m_HasRallyPoint; placeBuilding sets default rally; UpdateProduction spawns at edge → FindNearestFreeCell → QueueMoveCommand.
+Built after construction + retarget (same session or next — the design is fixed so it plugs in).
+Types — KLS_AOE_ECS.h
+cpp
 
-How to Pick Up Tomorrow
+struct KLS_UnitOrder
+{
+    enum class Type : uint8_t { Move, Stop, Gather, Patrol, Build };
+    Type m_Type = Type::Move;
+    KLS::KLS_WorldPos m_TargetPos = {};    // Move / Patrol A
+    KLS::KLS_WorldPos m_TargetPos2 = {};   // Patrol B
+    KLS_Entity m_TargetEntity = {};        // Gather (node) / Build (building) / Attack (target)
+};
 
-Paste this document. Start with Step 1 (KLS_DynamicSpatialIndex grid ownership — small, latent bug) then Step 2 (terrain mesh refresh after ModifyElevation — the visible "building above terrain" issue). Steps 3–6 are the gameplay features; Step 7 is the deferred refactor. No design work needed — the plan is locked.
+struct KLSC_UnitCommandQueue
+{
+    static constexpr uint8_t MAX_PENDING = 8;
+    KLS_UnitOrder m_Pending[MAX_PENDING];
+    uint8_t m_Count = 0;
+};
 
+Both POD — valid components. New component KLSC_UnitCommandQueue on units. KLSC_UnitCommand stays the "current execution" (state, path, gather phase, carried, m_TargetBuildingEntity, …).
+Issued command vs per-unit order
 
-my notes :
-   i renamed the cameracontrol to KLS_System_CameraControl_Free and added KLS_System_CameraControl_RTS (for AoE4-style RTS camera). The RTS camera is a simple top-down view with WASD movement and mouse edge scrolling. It also supports zooming in/out with the mouse wheel. The free camera control remains for debugging purposes.
+    KLS_Command — the transient issued message (entity list + payload + append flag). Non-POD, never a component. ProcessCommands distributes it: for each entity, replace (clear queue + abort current + drop carried + start order) or append (push KLS_UnitOrder onto the queue).
 
+    KLS_UnitOrder — the per-unit pending order (POD).
 
+    Current execution — still KLSC_UnitCommand.
 
+API
 
+All Queue*Command methods gain bool append = false:
+cpp
 
+void QueueMoveCommand(const std::vector<KLS_Entity>& entities, const KLS::KLS_WorldPos& target_pos, bool append = false);
+void QueueGatherCommand(const std::vector<KLS_Entity>& entities, KLS_Entity resource_entity, bool append = false);
+void QueueStopCommand(const std::vector<KLS_Entity>& entities);          // always replaces; shift ignored
+void QueueBuildCommand(const std::vector<KLS_Entity>& entities, KLS_Entity building_entity, bool append = false);
+void QueuePatrolCommand(...);   // later
 
+KLS_Command gains bool m_Append = false;.
+Semantics
 
+    Replace (append == false): clear the unit's KLSC_UnitCommandQueue; abort current (m_State = Idle, clear path, clear gather/build state); drop carried (m_CarriedAmount = 0, m_CarriedType = None — carry marker hides via the existing sync); start the new order as the current command.
 
+    Append (append == true): push the order onto KLSC_UnitCommandQueue (if m_Count == MAX_PENDING → warn, drop). If the unit is currently Idle, the advance step pops it next tick.
 
+    Stop — always replace semantics: clear queue + abort + Idle; no payload; shift ignored.
 
+    Train — building's KLSC_ProductionQueue; not a unit order; unchanged (the KLS_Command::Type::Train branch as-is — it pushes onto KLSC_ProductionQueue).
 
+    Shift detection — ImGui::GetIO().KeyShift read at input time:
 
+        Level_Game::onRMousePressed → append = ImGui::GetIO().KeyShift passed to QueueMoveCommand / QueueGatherCommand.
 
+        OnCommandButtonClicked (Build / Train / …) → same: shift → append = true.
+
+        Right-click on a building → set rally: not a unit order — unchanged (sets KLSC_ProductionQueue::m_RallyPoint).
+
+Advancement — AdvanceCommandQueues() (in Tick, after ProcessCommands, before the state machines)
+
+For each unit with KLSC_UnitCommandQueue:
+text
+
+if current command is Idle (m_State == Idle) and queue.m_Count > 0:
+    pop the front KLS_UnitOrder
+    StartOrder(cmd, unit, transform, order)   // shared helper — same logic as the corresponding ProcessCommands branch:
+        Move    → StartMove(cmd, unit, transform, targetPos)          (formation = single slot; group formation handled at issue time — each unit's order carries its own slot)
+        Gather  → StartGoingToResource(cmd, unit, transform, targetResource)
+        Build   → approach-cell + FindPath + set Building state + m_TargetBuildingEntity
+        Stop    → Idle (shouldn't be queued — Stop always replaces; skip)
+
+StartOrder is the single entry point for "begin this order for this unit" — used by ProcessCommands (for replace) and the advance step (for pop). Refactor ProcessCommands branches into these StartMove / StartGoingToResource / StartBuildOrder helpers so the logic isn't duplicated between issue-time and pop-time.
+
+Group formation: GenerateGridFormation is computed once per issued Move command (in QueueMoveCommand / ProcessCommands at issue time — each unit's slot is written into its own KLS_UnitOrder::m_TargetPos before pushing). So a queued Move order carries that unit's specific slot — no formation recomputation at pop time.
+Order completion → next
+
+The state machines already go to KLS_UnitState::Idle when an order completes:
+
+    Move: arrives → Idle.
+
+    Gather: node depleted → retarget → (no more nodes) → ReturningToDropOff if carried → after deposit, GoingToResource to same node if still has resources — note: with retarget, the gather order is "until depleted" across the area; it completes (Idle) when there's no retarget node + no carried → Idle. Then advance pops the next order.
+
+    Build: building Constructed → Idle.
+
+    Patrol: never completes (loops) — terminal; next queued order never runs while patrolling.
+
+The advance step runs each tick; when a unit goes Idle, the next tick it pops the next queued order. (One-tick latency — fine.)
+5. HUD (KLS_AOE_GameHud)
+
+    Selection panel: Group gains float m_BuildProgress and uint8_t m_BuildState (filled from the entity's KLSC_Building when building groups). For a building group:
+
+        Site → ImGui::Text("Waiting for builder")
+
+        UnderConstruction → ImGui::ProgressBar(m_BuildProgress, ImVec2(64, 12))
+
+        Constructed → nothing extra (as now)
+
+    Command grid: if primaryBuildingDef and the primary selected building's KLSC_Building::m_BuildState != Constructed → ImGui::EndChild(); return; (no train buttons while unconstructed).
+
+    Shift on command buttons: OnCommandButtonClicked passes append = ImGui::GetIO().KeyShift (queue pass).
+
+6. Files checklist
+File	Change
+KLS_AOE_ECS.h	KLS_BuildingState; KLSC_Building + m_BuildState/m_BuildProgress/m_BuildTime; KLSC_UnitCommand + m_TargetBuildingEntity; (queue pass) KLS_UnitOrder, KLSC_UnitCommandQueue
+KLS_AOE_CommandSystem.h	QueueBuildCommand(entities, building, append=false); KLS_Command::Type::Build + m_TargetBuildingEntity (+ m_Append in queue pass); UpdateBuilding(dt); WriteBuildingVisualScale(...); StartGoingToResource(...); StartBuildOrder(...); scale-fraction constants
+KLS_AOE_CommandSystem.cpp	Build branch in ProcessCommands; UpdateBuilding; UpdateMovement guard + Building; UpdateGathering retarget; StartGoingToResource refactor (Gather / Depositing→GoingToResource / retarget / debug branch); Tick adds UpdateBuilding; UpdateProduction gate; WriteBuildingVisualScale; (queue pass) append handling, AdvanceCommandQueues, StartOrder/StartMove/StartBuildOrder helpers
+KLS_AOE_WorldQuery.cpp	FindNearestDropOff predicate + Constructed gate
+Level_Game_Creation.cpp	placeBuilding → returns KLS_Entity, site-state init, site scale
+Level_Game_Events.cpp	HandleBuildingPlacementClick → QueueBuildCommand(m_SelectedUnits, building); (queue pass) shift detection in onRMousePressed
+KLS_AOE_GameHud.cpp	selection panel progress / "Waiting for builder"; command grid gate; (queue pass) shift on command button click
+KLS_AOE_GameDatabase.cpp	InitializeDefaults: TC m_BuildTime = 15.0f, Barracks 10.0f; Worker 1.0f, Soldier 3.0f; LoadFromFile reads build_time for units + buildings
+
+No new files, no build-system changes.
+7. Implementation order (start of next session)
+
+    KLS_BuildingState + component fields + KLSC_UnitCommand::m_TargetBuildingEntity + scale constants.
+
+    WriteBuildingVisualScale.
+
+    placeBuilding → entity return, site init, site scale.
+
+    QueueBuildCommand + ProcessCommands Build branch + UpdateBuilding + UpdateMovement guard + Tick order.
+
+    HandleBuildingPlacementClick → queue build.
+
+    Gates: UpdateProduction, FindNearestDropOff, HUD selection panel + command grid.
+
+    InitializeDefaults build times + LoadFromFile build_time.
+
+    Test: place TC → site stub appears (small), workers walk + build → grows → Constructed → TC trains; TC selection shows progress; TC can't train while unconstructed.
+
+    StartGoingToResource refactor + UpdateGathering node-depleted retarget (15 m, same type).
+
+    Test: gather a tree to depletion → worker hops to nearest tree of same type; continues until area exhausted → returns/deposits/Idle.
+
+    Command queue pass: KLS_UnitOrder + KLSC_UnitCommandQueue; append flag on queue methods + m_Append on KLS_Command; replace vs append in ProcessCommands; AdvanceCommandQueues + StartOrder/StartMove/StartBuildOrder; shift in onRMousePressed + OnCommandButtonClicked; group formation at issue time.
+
+    Test: shift+right-click queues; plain right-click replaces; gather until depleted then next; build then move; stop clears all.
+
+Then later (separate): Patrol; KLS_CommandSystem variant-payload split; damage scale (needs health component); animations.
+
+That's the full design — all decisions resolved.

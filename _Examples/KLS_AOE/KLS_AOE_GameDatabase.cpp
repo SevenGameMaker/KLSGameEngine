@@ -49,8 +49,8 @@ namespace KLS::core
         tc.m_SizeX = 6;
         tc.m_SizeZ = 6;
         tc.m_MaxHealth = 1500;
-        tc.m_MeshPath = "Meshes/hut7.obj";
-        tc.m_ModelScale = 0.1f;
+        tc.m_MeshPath = "Meshes/FBX/barn.fbx";
+        tc.m_ModelScale = 0.01f;
         tc.m_AcceptsResources = 0b111;   // Gold | Wood | Food
         tc.m_Commands.push_back({ KLS_CommandType::Train, "Train Worker", "Train a worker", "",{}, "", "Worker" });
         m_Registry.Register<KLS_BuildingDef>("TownCenter", tc);

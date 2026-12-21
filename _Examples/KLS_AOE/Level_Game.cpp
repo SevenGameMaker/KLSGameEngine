@@ -9,6 +9,8 @@
 #include "KLS_AOE_ECS.h"
 #include "KLS_AOE_Interaction.h"
 #include "KLS_AOE_IDs.h"
+#include "KLS_AOE_GameHud.h" 
+#include "KLS_AOE_GameDebugOverlay.h"
 #include "tests.h"
 
 #include <cmath>
@@ -25,12 +27,11 @@ namespace KLS
             std::filesystem::path assetDir = std::filesystem::current_path() / "Assets";
             m_Assets.m_SoldierMesh = getApplication()->getAssetManager()->getPersistentAssetId(
                 KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "cone.obj");
-            m_Assets.m_BuildingMesh = getApplication()->getAssetManager()->getPersistentAssetId(
-                KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "hut5.obj");
             m_Assets.m_SoldierMaterial = getApplication()->getAssetManager()->getPersistentAssetId(
                 KLS::core::KLS_ASSET_TYPE::KLSAT_MATERIAL, assetDir / "Materials" / "HelloWorld.kmat");
-            // m_Assets.m_GuiMove = getApplication()->getAssetManager()->getPersistentAssetId(
-            //     KLS::core::KLS_ASSET_TYPE::KLSAT_TEXTURE_CPU, assetDir / "Textures" / "gui" / "move.png");
+
+            m_Assets.m_BuildingMesh = getApplication()->getAssetManager()->getPersistentAssetId(
+                KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "FBX" / "Barn.fbx");
         }
 
         Level_Game::Level_Game() = default;
@@ -98,6 +99,28 @@ namespace KLS
                     m_TerrainMgr->GetOrGenerateTile(KLS::KLS_TerrainTileCoord(tx, tz), 12345);
                 }
             }
+
+            m_Hud = std::make_unique<KLS_AOE_GameHud>(
+                getECSWorld(),
+                m_Db,
+                &m_SelectedUnits,
+                &m_PlayerResources,
+                getApplication()->getAssetManager(),
+                getApplication()->getDerivedAssets(),
+                getApplication()->getImGui(),
+                &m_GuiResources,
+                [this](const KLS::core::KLS_CommandDef& cmd) { OnCommandButtonClicked(cmd); });
+
+            m_DebugOverlay = std::make_unique<KLS_AOE_GameDebugOverlay>(
+                getECSWorld(),
+                m_TerrainMgr,
+                m_NavMgr,
+                m_OccupancyMgr,
+                m_Db,
+                m_CameraEntity,
+                &m_Input,
+                &m_BuildingPlacement,
+                &m_SelectedUnits);
 
             return KLS_SUCCESS;
         }
@@ -180,6 +203,9 @@ namespace KLS
 
         bool Level_Game::cleanup()
         {
+            m_Hud.reset();
+            m_DebugOverlay.reset();
+
             if (m_CmdSys) { delete m_CmdSys; m_CmdSys = nullptr; }
             if (m_OccupancyMgr) { delete m_OccupancyMgr; m_OccupancyMgr = nullptr; }
             if (m_NavMgr) { delete m_NavMgr; m_NavMgr = nullptr; }
@@ -234,6 +260,50 @@ namespace KLS
             }
 
             return 0.0f;
+        }
+
+        void Level_Game::ImGuiPreFrame(const double& elapsedtime)
+        {
+            KLS_Level::ImGuiPreFrame(elapsedtime);
+
+            // Feed viewport size to the camera control components so edge scroll knows its bounds.
+            ImGuiViewport* vp = ImGui::GetMainViewport();
+            if (auto* world = getECSWorld(); world && vp)
+            {
+                world->forEach<KLSC_CameraControl_RTS>(
+                    [vp](KLS_Entity, KLSC_CameraControl_RTS& c)
+                    {
+                        c.m_ViewportW = static_cast<int>(vp->Size.x);
+                        c.m_ViewportH = static_cast<int>(vp->Size.y);
+                    });
+            }
+
+            if (m_Hud) m_Hud->Draw();
+            if (m_DebugOverlay)
+            {
+                m_DebugOverlay->Draw();
+                m_DebugOverlay->DrawToggleWindow();
+            }
+        }
+
+        void Level_Game::OnCommandButtonClicked(const KLS::core::KLS_CommandDef& cmd)
+        {
+            if (cmd.m_Type == KLS::core::KLS_CommandType::Build)
+            {
+                m_BuildingPlacement.m_IsActive = true;
+                m_BuildingPlacement.m_BuildingDefId = m_Db->HashString(cmd.m_TargetBuildingName);
+                KLS_INFO("Entering Build Mode for {0}", cmd.m_TargetBuildingName);
+            }
+            else if (cmd.m_Type == KLS::core::KLS_CommandType::Stop)
+            {
+                m_CmdSys->QueueStopCommand(m_SelectedUnits);
+            }
+            else if (cmd.m_Type == KLS::core::KLS_CommandType::Train)
+            {
+                uint32_t unitDefId = m_Db->HashString(cmd.m_TargetUnitName);
+                //for (int x =0; x<10; x++)
+                    m_CmdSys->QueueTrainCommand(m_SelectedUnits, unitDefId);
+            }
         }
     }
 }

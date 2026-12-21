@@ -75,19 +75,19 @@
     <ClCompile Include="Level_Game.cpp">
       <Filter>Source Files\_KLS_AOE_Source</Filter>
     </ClCompile>
-    <ClCompile Include="Level_Game_GUI.cpp">
-      <Filter>Source Files\_KLS_AOE_Source</Filter>
-    </ClCompile>
     <ClCompile Include="Level_Game_Events.cpp">
       <Filter>Source Files\_KLS_AOE_Source</Filter>
     </ClCompile>
     <ClCompile Include="Level_Game_Creation.cpp">
       <Filter>Source Files\_KLS_AOE_Source</Filter>
     </ClCompile>
-    <ClCompile Include="KLS_TerrainMeshBuilder.cpp">
+    <ClCompile Include="KLS_AOE_WorldQuery.cpp">
       <Filter>Source Files\_KLS_AOE_Source</Filter>
     </ClCompile>
-    <ClCompile Include="KLS_AOE_WorldQuery.cpp">
+    <ClCompile Include="KLS_AOE_GameDebugOverlay.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_GameHud.cpp">
       <Filter>Source Files\_KLS_AOE_Source</Filter>
     </ClCompile>
   </ItemGroup>
@@ -131,13 +131,19 @@
     <ClInclude Include="KLS_AOE_GameDatabase.h">
       <Filter>Header Files\_KLS_AOE_Includes</Filter>
     </ClInclude>
-    <ClInclude Include="KLS_TerrainMeshBuilder.h">
-      <Filter>Header Files\_KLS_AOE_Includes</Filter>
-    </ClInclude>
     <ClInclude Include="KLS_AOE_Registry.h">
       <Filter>Header Files\_KLS_AOE_Includes</Filter>
     </ClInclude>
     <ClInclude Include="KLS_AOE_WorldQuery.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_GameDebugOverlay.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_GameHud.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_GameState.h">
       <Filter>Header Files\_KLS_AOE_Includes</Filter>
     </ClInclude>
   </ItemGroup>

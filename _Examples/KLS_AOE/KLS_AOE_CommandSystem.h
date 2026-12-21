@@ -71,5 +71,6 @@ namespace KLS::core
         void UpdateProduction(float delta_time);
 
         float SampleTerrainHeight(float x, float z) const;
+        bool IsSpawnCellBlocked(const KLS::KLS_AABB& box, KLS_Entity ignore_entity) const;
     };
 }

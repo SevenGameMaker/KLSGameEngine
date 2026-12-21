@@ -1,5 +1,6 @@
 #include "KLS_AOE_WorldQuery.h"
 #include <KLS_Core/_Include/KLS_Logger.h>
+#include <KLS_Core/KLS_ECS/_Include/KLS_ECSWorldQuery.h>
 
 namespace KLS::core
 {
@@ -9,7 +10,7 @@ namespace KLS::core
         KLS_ResourceType type,
         float max_radius_m)
     {
-        return FindNearest<KLSC_ResourceNode>(world, center, max_radius_m,
+        return KLS_ECSWorldQuery::FindNearest<KLSC_ResourceNode>(world, center, max_radius_m,
             [type](KLS_Entity, KLSC_ResourceNode& node) -> bool
             {
                 return node.m_Type == type && node.m_RemainingAmount > 0;
@@ -30,7 +31,7 @@ namespace KLS::core
         if (type == KLS_ResourceType::None) return {};
         const uint8_t bit = static_cast<uint8_t>(1u << (static_cast<uint8_t>(type) - 1));
 
-        return FindNearest<KLSC_Building>(world, center, max_radius_m,
+        return KLS_ECSWorldQuery::FindNearest<KLSC_Building>(world, center, max_radius_m,
             [db, bit](KLS_Entity, KLSC_Building& building) -> bool
             {
                 const KLS::core::KLS_BuildingDef* def = db->GetBuildingDef(building.m_DefId);

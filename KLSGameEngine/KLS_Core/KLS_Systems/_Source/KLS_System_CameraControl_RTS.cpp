@@ -119,19 +119,51 @@ namespace KLS
                         {
                             const float speed = c.m_EdgeScrollSpeed * std::min(len, 1.0f);
                             c.m_TargetX += (px / len) * speed * dt;
-                            c.m_TargetZ += (pz / len) * speed * dt;
+                            c.m_TargetZ -= (pz / len) * speed * dt;
                         }
                     }
                 }
 
                 // 7. Mouse drag yaw (middle button, if the level feeds deltas).
-                if (c.m_MouseDeltaX != 0.0f)
+                // 7. Mouse drag panning.
+//
+// Mouse movement is converted into ground-plane movement using
+// the camera's current yaw.
+//
+// Dragging left/right moves the target along camera right.
+// Dragging up/down moves the target along camera forward.
+//
+// The camera's yaw, pitch, and distance remain unchanged.
+
+                if (c.m_MouseDeltaX != 0.0f || c.m_MouseDeltaY != 0.0f)
                 {
-                    c.m_Yaw -= c.m_MouseDeltaX * 0.005f;
+                    // Convert mouse deltas into camera-relative movement.
+                    //
+                    // Invert mouse movement so dragging the mouse moves the
+                    // camera in the opposite direction, giving a grab-style
+                    // RTS camera interaction.
+
+                    const float mouse_x = -c.m_MouseDeltaX;
+                    const float mouse_y = -c.m_MouseDeltaY;
+
+                    // Camera-relative ground-plane movement.
+                    float px = right_x * mouse_x + fwd_x * mouse_y;
+                    float pz = right_z * mouse_x + fwd_z * mouse_y;
+
+                    // Normalize diagonal movement.
+                    const float len = std::sqrt(px * px + pz * pz);
+
+                    if (len > 1e-6f)
+                    {
+                        const float speed = c.m_PanSpeed *
+                            (has(KLSC_CameraControl_RTS::FAST) ? c.m_FastFactor : 1.0f);
+
+                        c.m_TargetX += (px / len);// *speed* dt;
+                        c.m_TargetZ -= (pz / len);// *speed* dt;
+                    }
+
+                    // Consume mouse movement.
                     c.m_MouseDeltaX = 0.0f;
-                }
-                if (c.m_MouseDeltaY != 0.0f)
-                {
                     c.m_MouseDeltaY = 0.0f;
                 }
 

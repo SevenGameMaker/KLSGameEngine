@@ -160,6 +160,18 @@ namespace KLS::core
         KLS_UUID m_ScriptAsset;
 	};
 
+    // Half-extent of the entity's world-space pick/bounds AABB (metres).
+    // Generic — used by KLS_ECSInteraction::PickEntityFromRay.
+    struct KLSC_PickBounds final
+    {
+        std::array<float, 3> m_HalfExtent{ 0.5f, 0.5f, 0.5f };
+    };
+
+    struct KLSC_Selectable
+    {
+        uint8_t m_Reserved = 0;
+    };
+
 #define KLS_ECS_REFLECTION_BEGIN(ComponentType) \
     template<> struct KLS_ECSComponentReflection<ComponentType> { \
         static constexpr std::string_view name() noexcept { return #ComponentType; } \
@@ -262,7 +274,11 @@ namespace KLS::core
         { "m_ScriptAsset", KLS_ECSFieldKind::UInt64, offsetof(ReflectedType, m_ScriptAsset) + offsetof(KLS_UUID, m_UUID), 1 }
     KLS_ECS_REFLECTION_END()
 
-#undef KLS_ECS_REFLECTION_BEGIN
+     KLS_ECS_REFLECTION_BEGIN(KLSC_PickBounds)
+        KLS_ECS_REFLECT_F32(m_HalfExtent, 3)
+     KLS_ECS_REFLECTION_END()
+
+ #undef KLS_ECS_REFLECTION_BEGIN
 #undef KLS_ECS_REFLECT_F32
 #undef KLS_ECS_REFLECT_NORMALIZED_F32
 #undef KLS_ECS_REFLECT_U32
