@@ -88,7 +88,9 @@ namespace KLS::core
             const KLS_ResourceDef* m_Resource = nullptr;
             uint32_t m_Count = 0;
             bool m_IsPrimary = false;
-            float m_RemainingAmount = 0.0f;
+            float m_RemainingAmount = 0.0f;   // for resources
+            float m_BuildProgress = 0.0f;     // for buildings
+            uint8_t m_BuildState = 0;         // KLS_BuildingState; for buildings
         };
 
         std::vector<Group> groups;
@@ -119,7 +121,10 @@ namespace KLS::core
                 auto it = std::find_if(groups.begin(), groups.end(),
                     [&](const Group& g) { return g.m_Unit && g.m_Unit->m_Id == u.m_DefId; });
 
-                if (it != groups.end()) { it->m_Count++; }
+                if (it != groups.end())
+                {
+                    it->m_Count++;
+                }
                 else if (const KLS_UnitDef* d = m_Db->GetUnitDef(u.m_DefId))
                 {
                     Group g;
@@ -135,7 +140,10 @@ namespace KLS::core
                 auto it = std::find_if(groups.begin(), groups.end(),
                     [&](const Group& g) { return g.m_Building && g.m_Building->m_Id == b.m_DefId; });
 
-                if (it != groups.end()) { it->m_Count++; }
+                if (it != groups.end())
+                {
+                    it->m_Count++;
+                }
                 else if (const KLS_BuildingDef* d = m_Db->GetBuildingDef(b.m_DefId))
                 {
                     Group g;
@@ -143,6 +151,8 @@ namespace KLS::core
                     g.m_Building = d;
                     g.m_Count = 1;
                     g.m_IsPrimary = (b.m_DefId == primary_def_id && primary_kind == 1);
+                    g.m_BuildProgress = b.m_BuildProgress;
+                    g.m_BuildState = static_cast<uint8_t>(b.m_BuildState);
                     groups.push_back(g);
                 }
             }
@@ -195,6 +205,15 @@ namespace KLS::core
                 if (groups[i].m_Resource)
                     ImGui::Text("Remaining: %d", static_cast<int>(groups[i].m_RemainingAmount));
 
+                if (groups[i].m_Building)
+                {
+                    const KLS_BuildingState bs = static_cast<KLS_BuildingState>(groups[i].m_BuildState);
+                    if (bs == KLS_BuildingState::Site)
+                        ImGui::Text("Waiting for builder");
+                    else if (bs == KLS_BuildingState::UnderConstruction)
+                        ImGui::ProgressBar(groups[i].m_BuildProgress, ImVec2(64, 12));
+                }
+
                 ImGui::EndGroup();
             }
 
@@ -236,6 +255,18 @@ namespace KLS::core
             return;
         }
 
+        // A building that is not yet constructed cannot accept train orders — its command
+        // buttons are shown but disabled until it's Constructed.
+        bool commandsLocked = false;
+        if (primaryBuildingDef && m_SelectedUnits && !m_SelectedUnits->empty())
+        {
+            KLSC_Building b;
+            if (m_World->getComponent(m_SelectedUnits->front(), b))
+            {
+                commandsLocked = (b.m_BuildState != KLS_BuildingState::Constructed);
+            }
+        }
+
         if (primaryBuildingDef)
         {
             KLSC_ProductionQueue pq;
@@ -271,6 +302,9 @@ namespace KLS::core
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail_width - grid_width);
 
         ImGui::BeginGroup();
+
+        if (commandsLocked)
+            ImGui::BeginDisabled(true);
 
         int col = 0;
         for (const auto& cmd : *commands)
@@ -328,6 +362,9 @@ namespace KLS::core
             if (col % 3 != 0)
                 ImGui::SameLine(0, button_spacing);
         }
+
+        if (commandsLocked)
+            ImGui::EndDisabled();
 
         ImGui::EndGroup();
         ImGui::EndChild();

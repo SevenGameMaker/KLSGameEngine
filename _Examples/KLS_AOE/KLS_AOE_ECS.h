@@ -48,7 +48,8 @@ namespace KLS::core
         Moving,
         Attacking,
         Building,
-        Gathering
+        Gathering,
+        Patrolling
     };
 
     enum class KLS_GatherPhase : uint8_t
@@ -79,6 +80,33 @@ namespace KLS::core
         KLS_ResourceType m_CarriedType = KLS_ResourceType::None;
         float m_CarriedAmount = 0.0f;
         float m_GatherTimer = 0.0f;
+
+        // Building state — which building a worker in KLS_UnitState::Building is constructing.
+        KLS_Entity m_TargetBuildingEntity = {};
+
+        // Patrol state — two waypoints, alternating. m_PatrolHeadingToB true = heading to B,
+        // false = heading to A. m_Destination / m_Path hold the current leg.
+        KLS::KLS_WorldPos m_PatrolPointA = {};
+        KLS::KLS_WorldPos m_PatrolPointB = {};
+        bool m_PatrolHeadingToB = false;
+    };
+
+    // One queued unit order — the per-unit pending command. POD (no vector).
+    struct KLS_UnitOrder
+    {
+        enum class Type : uint8_t { Move, Stop, Gather, Patrol, Build };
+        Type m_Type = Type::Move;
+        KLS::KLS_WorldPos m_TargetPos = {};    // Move / Patrol A
+        KLS::KLS_WorldPos m_TargetPos2 = {};   // Patrol B (reserved)
+        KLS_Entity m_TargetEntity = {};        // Gather (node) / Build (building) / Attack
+    };
+
+    // Per-unit pending order queue. POD — fixed array, valid component.
+    struct KLSC_UnitCommandQueue
+    {
+        static constexpr uint8_t MAX_PENDING = 8;
+        KLS_UnitOrder m_Pending[MAX_PENDING];
+        uint8_t m_Count = 0;
     };
 
     struct KLSC_ResourceNode

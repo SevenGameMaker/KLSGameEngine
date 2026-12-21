@@ -49,8 +49,9 @@ namespace KLS::core
         tc.m_SizeX = 6;
         tc.m_SizeZ = 6;
         tc.m_MaxHealth = 1500;
-        tc.m_MeshPath = "Meshes/FBX/barn.fbx";
-        tc.m_ModelScale = 0.01f;
+        tc.m_MeshPath = "Meshes/hut7.obj";
+        tc.m_ModelScale = 0.1f;
+        tc.m_BuildTime = 15.0f;
         tc.m_AcceptsResources = 0b111;   // Gold | Wood | Food
         tc.m_Commands.push_back({ KLS_CommandType::Train, "Train Worker", "Train a worker", "",{}, "", "Worker" });
         m_Registry.Register<KLS_BuildingDef>("TownCenter", tc);
@@ -62,7 +63,8 @@ namespace KLS::core
         barracks.m_MaxHealth = 1000;
         barracks.m_MeshPath = "Meshes/hut5.obj";
         barracks.m_ModelScale = 0.1f;
-		barracks.m_AcceptsResources = 0;   // Not a drop-off
+        barracks.m_BuildTime = 10.0f;
+        barracks.m_AcceptsResources = 0;   // Not a drop-off
         barracks.m_Commands.push_back({ KLS_CommandType::Train, "Train Soldier", "Train a soldier", "",{}, "", "Soldier" });
         m_Registry.Register<KLS_BuildingDef>("Barracks", barracks);
 
@@ -77,11 +79,13 @@ namespace KLS::core
         worker.m_GatherRate = 1.0f;
         worker.m_CarryCapacity = 3.0f;
         worker.m_MoveProfile = { 1.05f, 5.0f, 1.0f, 5.0f };
+        worker.m_BuildTime = 1.0f;
         worker.m_Commands.push_back({ KLS_CommandType::Move, "Move", "Move to location", "Textures/aoe/move.png",{}, "", "" });
         worker.m_Commands.push_back({ KLS_CommandType::Stop, "Stop", "Stop all actions", "",{}, "", "" });
         worker.m_Commands.push_back({ KLS_CommandType::Gather, "Gather", "Gather resources", "",{}, "", "" });
         worker.m_Commands.push_back({ KLS_CommandType::Build, "Build TC", "Construct a Town Center", "",{}, "TownCenter", "" });
         worker.m_Commands.push_back({ KLS_CommandType::Build, "Build Barracks", "Construct a Barracks", "",{}, "Barracks", "" });
+        worker.m_Commands.push_back({ KLS_CommandType::Patrol, "Patrol", "Patrol between two points", "",{}, "", "" });
         m_Registry.Register<KLS_UnitDef>("Worker", worker);
 
         // --- Soldier ---
@@ -95,9 +99,11 @@ namespace KLS::core
         soldier.m_GatherRate = 0.0f;        // soldiers do not gather
         soldier.m_CarryCapacity = 0.0f;
         soldier.m_MoveProfile = { 1.05f, 5.0f, 1.0f, 5.0f };
+        soldier.m_BuildTime = 3.0f;
         soldier.m_Commands.push_back({ KLS_CommandType::Move, "Move", "Move to location", "Textures/aoe/move.png",{}, "", "" });
         soldier.m_Commands.push_back({ KLS_CommandType::Stop, "Stop", "Stop all actions", "",{}, "", "" });
         soldier.m_Commands.push_back({ KLS_CommandType::Attack, "Attack", "Attack target", "",{}, "", "" });
+        soldier.m_Commands.push_back({ KLS_CommandType::Patrol, "Patrol", "Patrol between two points", "",{}, "", "" });
         m_Registry.Register<KLS_UnitDef>("Soldier", soldier);
 
         // --- Tree ---
@@ -106,8 +112,8 @@ namespace KLS::core
         tree.m_MaxAmount = 200;
         tree.m_MeshPath = "Meshes/hut7.obj";
         tree.m_ModelScale = 0.1f;
-        tree.m_SizeX = 2;
-        tree.m_SizeZ = 2;
+        tree.m_SizeX = 1;
+        tree.m_SizeZ = 1;
         m_Registry.Register<KLS_ResourceDef>("Tree", tree);
 
         // --- Gold Mine ---
@@ -205,6 +211,7 @@ namespace KLS::core
                 if (val.contains("gather_rate")) unit.m_GatherRate = val["gather_rate"];
                 if (val.contains("carry_capacity")) unit.m_CarryCapacity = val["carry_capacity"];
                 if (val.contains("mesh_path")) unit.m_MeshPath = val["mesh_path"].get<std::string>();
+                if (val.contains("build_time")) unit.m_BuildTime = val["build_time"];
 
                 m_Registry.Register<KLS_UnitDef>(key, unit);
             }
@@ -226,6 +233,7 @@ namespace KLS::core
                 if (val.contains("size_z")) bld.m_SizeZ = val["size_z"];
                 if (val.contains("max_health")) bld.m_MaxHealth = val["max_health"];
                 if (val.contains("mesh_path")) bld.m_MeshPath = val["mesh_path"].get<std::string>();
+                if (val.contains("build_time")) bld.m_BuildTime = val["build_time"];
 
                 m_Registry.Register<KLS_BuildingDef>(key, bld);
             }

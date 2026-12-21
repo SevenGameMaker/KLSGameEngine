@@ -7,10 +7,6 @@
 #include <limits>
 #include <vector>
 
-// When no drop-off exists on the map, deposit to the global resource counters
-// instead of stalling. For testing only — remove once a Town Center is always placed.
-#define KLS_AOE_DEBUG_DEPOSIT_WITHOUT_DROPOFF 0
-
 namespace KLS::core
 {
     KLS_CommandSystem::KLS_CommandSystem() {}
@@ -42,21 +38,23 @@ namespace KLS::core
         return 0.0f;
     }
 
-    void KLS_CommandSystem::QueueMoveCommand(const std::vector<KLS_Entity>& entities, const KLS::KLS_WorldPos& target_pos)
+    void KLS_CommandSystem::QueueMoveCommand(const std::vector<KLS_Entity>& entities, const KLS::KLS_WorldPos& target_pos, bool append)
     {
         KLS_Command cmd;
         cmd.m_Type = KLS_Command::Type::Move;
         cmd.m_Entities = entities;
         cmd.m_TargetPos = target_pos;
+        cmd.m_Append = append;
         m_CommandQueue.push_back(cmd);
     }
 
-    void KLS_CommandSystem::QueueGatherCommand(const std::vector<KLS_Entity>& entities, KLS_Entity resource_entity)
+    void KLS_CommandSystem::QueueGatherCommand(const std::vector<KLS_Entity>& entities, KLS_Entity resource_entity, bool append)
     {
         KLS_Command cmd;
         cmd.m_Type = KLS_Command::Type::Gather;
         cmd.m_Entities = entities;
         cmd.m_TargetResourceEntity = resource_entity;
+        cmd.m_Append = append;
         m_CommandQueue.push_back(cmd);
     }
 
@@ -77,11 +75,37 @@ namespace KLS::core
         m_CommandQueue.push_back(cmd);
     }
 
+    void KLS_CommandSystem::QueueBuildCommand(const std::vector<KLS_Entity>& entities, KLS_Entity building_entity, bool append)
+    {
+        KLS_Command cmd;
+        cmd.m_Type = KLS_Command::Type::Build;
+        cmd.m_Entities = entities;
+        cmd.m_TargetBuildingEntity = building_entity;
+        cmd.m_Append = append;
+        m_CommandQueue.push_back(cmd);
+    }
+
+    void KLS_CommandSystem::QueuePatrolCommand(const std::vector<KLS_Entity>& entities,
+        const KLS::KLS_WorldPos& point_a,
+        const KLS::KLS_WorldPos& point_b,
+        bool append)
+    {
+        KLS_Command cmd;
+        cmd.m_Type = KLS_Command::Type::Patrol;
+        cmd.m_Entities = entities;
+        cmd.m_TargetPos = point_a;
+        cmd.m_TargetPos2 = point_b;
+        cmd.m_Append = append;
+        m_CommandQueue.push_back(cmd);
+    }
+
     void KLS_CommandSystem::Tick(float delta_time)
     {
         ProcessCommands();
+        AdvanceCommandQueues();
         UpdateMovement(delta_time);
         UpdateGathering(delta_time);
+        UpdateBuilding(delta_time);
         UpdateProduction(delta_time);
     }
 
@@ -91,155 +115,216 @@ namespace KLS::core
         {
             if (cmd.m_Type == KLS_Command::Type::Move)
             {
+                // Group formation computed once per issued Move; each unit gets its own
+                // slot in its order / current command.
                 auto formation_positions = KLS_Formation::GenerateGridFormation(cmd.m_TargetPos, cmd.m_Entities.size(), 2.0f);
                 for (size_t i = 0; i < cmd.m_Entities.size(); ++i)
                 {
                     KLS_Entity entity = cmd.m_Entities[i];
                     KLSC_Unit unit;
                     KLSC_Transform transform;
-                    KLSC_UnitCommand unitCmd;
-                    if (m_World->getComponent(entity, unit) && m_World->getComponent(entity, transform))
+                    if (!m_World->getComponent(entity, unit) || !m_World->getComponent(entity, transform))
+                        continue;
+
+                    if (cmd.m_Append)
                     {
-                        KLS::KLS_WorldPos start(static_cast<int64_t>(transform.m_Translation[0] * KLS::COORD_SCALE), 0, static_cast<int64_t>(transform.m_Translation[2] * KLS::COORD_SCALE));
-                        KLS::KLS_WorldPos destination = formation_positions[i];
-                        std::vector<KLS::KLS_WorldPos> path;
-                        if (m_NavMgr->FindPath(start, destination, unit.m_MoveProfile, path) == KLS::KLS_PathStatus::Success)
+                        KLSC_UnitCommandQueue queue;
+                        if (m_World->getComponent(entity, queue))
                         {
-                            const float dest_x = static_cast<float>(destination.m_x) / KLS::COORD_SCALE;
-                            const float dest_z = static_cast<float>(destination.m_z) / KLS::COORD_SCALE;
-                            KLS_INFO("Move command: {} entities, {} waypoints, dest ({}, {})",cmd.m_Entities.size(), path.size(), dest_x, dest_z);
-
-                            if (path.size() > MAX_PATH_WAYPOINTS) { KLS_WARN("Move command: path has {} waypoints, exceeding MAX_PATH_WAYPOINTS ({}); truncating.", path.size(), MAX_PATH_WAYPOINTS); }
-
-                            unitCmd.m_State = KLS_UnitState::Moving;
-                            unitCmd.m_Destination = destination;
-                            unitCmd.m_PathLength = static_cast<uint32_t>(std::min<size_t>(path.size(), MAX_PATH_WAYPOINTS));
-                            for (uint32_t j = 0; j < unitCmd.m_PathLength; ++j) unitCmd.m_Path[j] = path[j];
-                            // path[0] is the unit's own cell. If that is the only waypoint we are already there.
-                            unitCmd.m_CurrentPathIndex = (unitCmd.m_PathLength > 1) ? 1 : unitCmd.m_PathLength;
-                            m_World->setComponent(entity, unitCmd);
+                            if (queue.m_Count < KLSC_UnitCommandQueue::MAX_PENDING)
+                            {
+                                KLS_UnitOrder order;
+                                order.m_Type = KLS_UnitOrder::Type::Move;
+                                order.m_TargetPos = formation_positions[i];
+                                queue.m_Pending[queue.m_Count++] = order;
+                                m_World->setComponent(entity, queue);
+                            }
+                            else
+                            {
+                                KLS_WARN("Command queue full ({}), dropping Move order.", KLSC_UnitCommandQueue::MAX_PENDING);
+                            }
                         }
-                        else
+                    }
+                    else
+                    {
+                        // Replace: clear the pending queue, abort current (drop carried), start.
+                        KLSC_UnitCommandQueue queue;
+                        if (m_World->getComponent(entity, queue))
                         {
-                            KLS_WARN("Move command: no path from ({}, {}) m to ({}, {}) m",
-                                transform.m_Translation[0], transform.m_Translation[2],
-                                static_cast<float>(destination.m_x) / KLS::COORD_SCALE,
-                                static_cast<float>(destination.m_z) / KLS::COORD_SCALE);
+                            queue.m_Count = 0;
+                            m_World->setComponent(entity, queue);
                         }
+
+                        KLS_UnitOrder order;
+                        order.m_Type = KLS_UnitOrder::Type::Move;
+                        order.m_TargetPos = formation_positions[i];
+                        StartOrder(entity, order);
                     }
                 }
             }
             else if (cmd.m_Type == KLS_Command::Type::Gather)
             {
                 if (!cmd.m_TargetResourceEntity.isValid()) continue;
-                KLSC_Transform resTransform;
-                if (!m_World->getComponent(cmd.m_TargetResourceEntity, resTransform)) continue;
-                KLS::KLS_WorldPos resPos(static_cast<int64_t>(resTransform.m_Translation[0] * KLS::COORD_SCALE), 0, static_cast<int64_t>(resTransform.m_Translation[2] * KLS::COORD_SCALE));
+
                 for (KLS_Entity entity : cmd.m_Entities)
                 {
-                    KLSC_Unit unit;
-                    KLSC_Transform transform;
-                    KLSC_UnitCommand unitCmd;
-                    if (m_World->getComponent(entity, unit) && m_World->getComponent(entity, transform))
+                    if (cmd.m_Append)
                     {
-                        KLS::KLS_WorldPos start(static_cast<int64_t>(transform.m_Translation[0] * KLS::COORD_SCALE), 0, static_cast<int64_t>(transform.m_Translation[2] * KLS::COORD_SCALE));
-
-                        // The resource node reserves its own footprint as a NavigationObstacle, so the
-                        // node's centre cell is not walkable. Path to a free cell adjacent to the node instead.
-                        KLS::KLS_WorldPos approach = resPos;
-                        if (m_OccupancyMgr)
+                        KLSC_UnitCommandQueue queue;
+                        if (m_World->getComponent(entity, queue))
                         {
-                            // Full nav-cell footprint (not unit radius) so the free-cell search agrees
-                            // with the navigator's per-cell walkability test.
-                            const int64_t wr = KLS::NAV_GRID_CELL_SIZE_UNITS / 2;
-                            KLS::KLS_AABB search;
-                            search.m_min = KLS::KLS_WorldPos(resPos.m_x - wr, 0, resPos.m_z - wr);
-                            search.m_max = KLS::KLS_WorldPos(resPos.m_x + wr, 0, resPos.m_z + wr);
-
-                            const auto blocked = [this](const KLS::KLS_AABB& box) -> bool
-                                {
-                                    if (!m_World) return false;
-                                    const float min_x = static_cast<float>(box.m_min.m_x) / KLS::COORD_SCALE;
-                                    const float max_x = static_cast<float>(box.m_max.m_x) / KLS::COORD_SCALE;
-                                    const float min_z = static_cast<float>(box.m_min.m_z) / KLS::COORD_SCALE;
-                                    const float max_z = static_cast<float>(box.m_max.m_z) / KLS::COORD_SCALE;
-                                    bool b = false;
-                                    m_World->forEach<KLSC_Transform, KLSC_Unit>(
-                                        [&](KLS_Entity, KLSC_Transform& t, KLSC_Unit&)
-                                        {
-                                            if (b) return;
-                                            const float x = t.m_Translation[0];
-                                            const float z = t.m_Translation[2];
-                                            if (x >= min_x && x <= max_x && z >= min_z && z <= max_z) b = true;
-                                        });
-                                    return b;
-                                };
-
-                            KLS::KLS_WorldPos found;
-                            if (m_OccupancyMgr->FindNearestFreeCell(search, 6, found, blocked))
-                                approach = found;
+                            if (queue.m_Count < KLSC_UnitCommandQueue::MAX_PENDING)
+                            {
+                                KLS_UnitOrder order;
+                                order.m_Type = KLS_UnitOrder::Type::Gather;
+                                order.m_TargetEntity = cmd.m_TargetResourceEntity;
+                                queue.m_Pending[queue.m_Count++] = order;
+                                m_World->setComponent(entity, queue);
+                            }
+                            else
+                            {
+                                KLS_WARN("Command queue full ({}), dropping Gather order.", KLSC_UnitCommandQueue::MAX_PENDING);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        KLSC_UnitCommandQueue queue;
+                        if (m_World->getComponent(entity, queue))
+                        {
+                            queue.m_Count = 0;
+                            m_World->setComponent(entity, queue);
                         }
 
-                        std::vector<KLS::KLS_WorldPos> path;
-                        if (m_NavMgr->FindPath(start, approach, unit.m_MoveProfile, path) != KLS::KLS_PathStatus::Success)
-                        {
-                            KLS_WARN("Gather command: no path to resource approach ({}, {}) m",
-                                static_cast<float>(approach.m_x) / KLS::COORD_SCALE,
-                                static_cast<float>(approach.m_z) / KLS::COORD_SCALE);
-                            continue;
-                        }
-
-                        if (path.size() > MAX_PATH_WAYPOINTS)
-                        {
-                            KLS_WARN("Gather command: path has {} waypoints, exceeding MAX_PATH_WAYPOINTS ({}); truncating.",
-                                path.size(), MAX_PATH_WAYPOINTS);
-                        }
-
-                        unitCmd.m_State = KLS_UnitState::Gathering;
-                        unitCmd.m_GatherPhase = KLS_GatherPhase::GoingToResource;
-                        unitCmd.m_TargetResourceEntity = cmd.m_TargetResourceEntity;
-                        unitCmd.m_TargetDropOffEntity = {};
-                        unitCmd.m_Destination = approach;
-                        unitCmd.m_GatherTimer = 0.0f;
-                        unitCmd.m_PathLength = static_cast<uint32_t>(std::min<size_t>(path.size(), MAX_PATH_WAYPOINTS));
-                        for (uint32_t j = 0; j < unitCmd.m_PathLength; ++j) unitCmd.m_Path[j] = path[j];
-                        unitCmd.m_CurrentPathIndex = (unitCmd.m_PathLength > 1) ? 1 : unitCmd.m_PathLength;
-                        m_World->setComponent(entity, unitCmd);
-
-						KLS_WARN("Gather command: {} waypoints to resource approach ({}, {})",
-							path.size(),
-							static_cast<float>(approach.m_x) / KLS::COORD_SCALE,
-							static_cast<float>(approach.m_z) / KLS::COORD_SCALE);
+                        KLS_UnitOrder order;
+                        order.m_Type = KLS_UnitOrder::Type::Gather;
+                        order.m_TargetEntity = cmd.m_TargetResourceEntity;
+                        StartOrder(entity, order);
                     }
                 }
             }
+            else if (cmd.m_Type == KLS_Command::Type::Build)
+            {
+                if (!cmd.m_TargetBuildingEntity.isValid()) continue;
+
+                for (KLS_Entity entity : cmd.m_Entities)
+                {
+                    if (cmd.m_Append)
+                    {
+                        KLSC_UnitCommandQueue queue;
+                        if (m_World->getComponent(entity, queue))
+                        {
+                            if (queue.m_Count < KLSC_UnitCommandQueue::MAX_PENDING)
+                            {
+                                KLS_UnitOrder order;
+                                order.m_Type = KLS_UnitOrder::Type::Build;
+                                order.m_TargetEntity = cmd.m_TargetBuildingEntity;
+                                queue.m_Pending[queue.m_Count++] = order;
+                                m_World->setComponent(entity, queue);
+                            }
+                            else
+                            {
+                                KLS_WARN("Command queue full ({}), dropping Build order.", KLSC_UnitCommandQueue::MAX_PENDING);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        KLSC_UnitCommandQueue queue;
+                        if (m_World->getComponent(entity, queue))
+                        {
+                            queue.m_Count = 0;
+                            m_World->setComponent(entity, queue);
+                        }
+
+                        KLS_UnitOrder order;
+                        order.m_Type = KLS_UnitOrder::Type::Build;
+                        order.m_TargetEntity = cmd.m_TargetBuildingEntity;
+                        StartOrder(entity, order);
+                    }
+                }
+            }
+            else if (cmd.m_Type == KLS_Command::Type::Patrol)
+            {
+                for (KLS_Entity entity : cmd.m_Entities)
+                {
+                    if (cmd.m_Append)
+                    {
+                        KLSC_UnitCommandQueue queue;
+                        if (m_World->getComponent(entity, queue))
+                        {
+                            if (queue.m_Count < KLSC_UnitCommandQueue::MAX_PENDING)
+                            {
+                                KLS_UnitOrder order;
+                                order.m_Type = KLS_UnitOrder::Type::Patrol;
+                                order.m_TargetPos = cmd.m_TargetPos;
+                                order.m_TargetPos2 = cmd.m_TargetPos2;
+                                queue.m_Pending[queue.m_Count++] = order;
+                                m_World->setComponent(entity, queue);
+                            }
+                            else
+                            {
+                                KLS_WARN("Command queue full ({}), dropping Patrol order.", KLSC_UnitCommandQueue::MAX_PENDING);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        KLSC_UnitCommandQueue queue;
+                        if (m_World->getComponent(entity, queue))
+                        {
+                            queue.m_Count = 0;
+                            m_World->setComponent(entity, queue);
+                        }
+
+                        KLS_UnitOrder order;
+                        order.m_Type = KLS_UnitOrder::Type::Patrol;
+                        order.m_TargetPos = cmd.m_TargetPos;
+                        order.m_TargetPos2 = cmd.m_TargetPos2;
+                        StartOrder(entity, order);
+                    }
+                }
+                }
             else if (cmd.m_Type == KLS_Command::Type::Stop)
             {
                 for (KLS_Entity entity : cmd.m_Entities)
                 {
+                    // Stop always replaces: clear the queue, abort current (drop carried), Idle.
+                    KLSC_UnitCommandQueue queue;
+                    if (m_World->getComponent(entity, queue))
+                    {
+                        queue.m_Count = 0;
+                        m_World->setComponent(entity, queue);
+                    }
+
                     KLSC_UnitCommand unitCmd;
                     if (m_World->getComponent(entity, unitCmd))
                     {
+                        unitCmd = KLSC_UnitCommand{};
                         unitCmd.m_State = KLS_UnitState::Idle;
-                        unitCmd.m_GatherPhase = KLS_GatherPhase::None;
-                        unitCmd.m_PathLength = 0;
                         m_World->setComponent(entity, unitCmd);
-						KLS_WARN("Stop command: entity {} stopped", static_cast<uint32_t>(entity.getWorldId()));
                     }
                 }
             }
             else if (cmd.m_Type == KLS_Command::Type::Train)
             {
+                // Train stays a building-production queue operation — no unit order / no append.
                 for (KLS_Entity entity : cmd.m_Entities)
                 {
                     KLSC_ProductionQueue pq;
-                    if (m_World->getComponent(entity, pq))
+                    KLSC_Building building;
+                    if (m_World->getComponent(entity, pq) && m_World->getComponent(entity, building))
                     {
+                        if (building.m_BuildState != KLS_BuildingState::Constructed)
+                        {
+                            KLS_WARN("Train command: building is not constructed yet.");
+                            continue;
+                        }
+
                         if (pq.m_QueuedCount < KLSC_ProductionQueue::MAX_QUEUED)
                         {
                             pq.m_UnitDefIds[pq.m_QueuedCount++] = cmd.m_TrainUnitDefId;
                             m_World->setComponent(entity, pq);
-							KLS_WARN("Train command: entity {} queued unit def {}", static_cast<uint32_t>(entity.getWorldId()), cmd.m_TrainUnitDefId); 
                         }
                         else
                         {
@@ -257,14 +342,39 @@ namespace KLS::core
         m_World->forEach<KLSC_Unit, KLSC_Transform, KLSC_UnitCommand>(
             [this, delta_time](KLS_Entity entity, KLSC_Unit& unit, KLSC_Transform& transform, KLSC_UnitCommand& cmd)
             {
-                if (cmd.m_State != KLS_UnitState::Moving && cmd.m_State != KLS_UnitState::Gathering) return;
+                if (cmd.m_State != KLS_UnitState::Moving && cmd.m_State != KLS_UnitState::Gathering
+                    && cmd.m_State != KLS_UnitState::Building && cmd.m_State != KLS_UnitState::Patrolling) return;
+
                 if (cmd.m_PathLength == 0 || cmd.m_CurrentPathIndex >= cmd.m_PathLength)
                 {
-                    KLS_WARN("UpdateMovement: entity {} state {}", static_cast<uint32_t>(entity.getWorldId()), static_cast<int>(cmd.m_State));
                     if (cmd.m_State == KLS_UnitState::Moving)
                     {
                         KLS_INFO("Unit arrived at ({}, {})", transform.m_Translation[0], transform.m_Translation[2]);
                         cmd.m_State = KLS_UnitState::Idle;
+                    }
+                    else if (cmd.m_State == KLS_UnitState::Patrolling)
+                    {
+                        // Reached the current patrol endpoint — head to the other one.
+                        const KLS::KLS_WorldPos next_point = cmd.m_PatrolHeadingToB ? cmd.m_PatrolPointA : cmd.m_PatrolPointB;
+                        cmd.m_PatrolHeadingToB = !cmd.m_PatrolHeadingToB;
+
+                        KLSC_UnitCommand nextCmd = cmd;
+                        if (StartMove(nextCmd, unit, transform, next_point))
+                        {
+                            nextCmd.m_State = KLS_UnitState::Patrolling;
+                            nextCmd.m_PatrolPointA = cmd.m_PatrolPointA;
+                            nextCmd.m_PatrolPointB = cmd.m_PatrolPointB;
+                            nextCmd.m_PatrolHeadingToB = cmd.m_PatrolHeadingToB;
+                            m_World->setComponent(entity, nextCmd);
+                        }
+                        else
+                        {
+                            // No path to the other point — stop patrolling.
+                            cmd.m_State = KLS_UnitState::Idle;
+                            cmd.m_PatrolPointA = {};
+                            cmd.m_PatrolPointB = {};
+                            m_World->setComponent(entity, cmd);
+                        }
                     }
                     return;
                 }
@@ -313,7 +423,6 @@ namespace KLS::core
                 {
                     cmd.m_State = KLS_UnitState::Idle;
                     cmd.m_GatherPhase = KLS_GatherPhase::None;
-                    KLS_WARN("Gather command: entity {} has no gatherer component, setting state to Idle", static_cast<uint32_t>(entity.getWorldId()));
                     return;
                 }
 
@@ -330,7 +439,6 @@ namespace KLS::core
                         mt.m_Translation[2] = transform.m_Translation[2];
                         mt.m_Scale[0] = s; mt.m_Scale[1] = s; mt.m_Scale[2] = s;
                         m_World->setComponent(gatherer.m_CarryVisual, mt);
-						KLS_WARN("Gather command: entity {} carry visual scale set to {}", static_cast<uint32_t>(entity.getWorldId()), s);
                     }
                 }
 
@@ -338,39 +446,54 @@ namespace KLS::core
                 {
                 case KLS_GatherPhase::GoingToResource:
                 {
-                    // Did we reach the approach cell we were given?
-                    const float approach_x = static_cast<float>(cmd.m_Destination.m_x) / KLS::COORD_SCALE;
-                    const float approach_z = static_cast<float>(cmd.m_Destination.m_z) / KLS::COORD_SCALE;
-                    const float adx = transform.m_Translation[0] - approach_x;
-                    const float adz = transform.m_Translation[2] - approach_z;
-                    const float dist_to_approach = std::sqrt(adx * adx + adz * adz);
+                    KLSC_Transform resT;
+                    const bool have_res =
+                        cmd.m_TargetResourceEntity.isValid() &&
+                        m_World->getComponent(cmd.m_TargetResourceEntity, resT);
 
-                    const bool path_done = (cmd.m_PathLength == 0) || (cmd.m_CurrentPathIndex >= cmd.m_PathLength);
-
-                    // Still walking: path not done and not yet at the approach cell.
-                    if (!path_done && dist_to_approach > 0.5f)
-                        return;
-
-                    // Sanity guard: if the path ended but we're wildly far from the resource,
-                    // something went wrong — don't harvest from across the map.
-                    if (cmd.m_TargetResourceEntity.isValid())
+                    // Distance from the unit to the resource centre (metres).
+                    float dist_to_res = std::numeric_limits<float>::max();
+                    if (have_res)
                     {
-                        KLSC_Transform resT;
-                        if (m_World->getComponent(cmd.m_TargetResourceEntity, resT))
+                        const float dx = transform.m_Translation[0] - resT.m_Translation[0];
+                        const float dz = transform.m_Translation[2] - resT.m_Translation[2];
+                        dist_to_res = std::sqrt(dx * dx + dz * dz);
+                    }
+
+                    // Arrival radius: node half-extent + unit radius + a small margin.
+                    float arrive_radius = unit.m_Radius + 0.5f;
+                    if (have_res)
+                    {
+                        KLSC_ResourceNode node;
+                        if (m_World->getComponent(cmd.m_TargetResourceEntity, node))
                         {
-                            const float rdx = transform.m_Translation[0] - resT.m_Translation[0];
-                            const float rdz = transform.m_Translation[2] - resT.m_Translation[2];
-                            const float dist_to_res = std::sqrt(rdx * rdx + rdz * rdz);
-                            if (dist_to_res > 10.0f)
+                            const KLS::core::KLS_ResourceDef* rdef =
+                                m_Db ? m_Db->GetResourceDef(node.m_DefId) : nullptr;
+                            if (rdef)
                             {
-                                KLS_WARN("Gather: path ended {:.2f} m from resource — not harvesting", dist_to_res);
-                                cmd.m_State = KLS_UnitState::Idle;
-                                cmd.m_GatherPhase = KLS_GatherPhase::None;
-                                return;
+                                const float half_x = rdef->m_SizeX * 0.5f;
+                                const float half_z = rdef->m_SizeZ * 0.5f;
+                                arrive_radius += std::max(half_x, half_z);
                             }
                         }
                     }
 
+                    // Still walking: path not done and not yet in reach.
+                    const bool path_done = (cmd.m_PathLength == 0) || (cmd.m_CurrentPathIndex >= cmd.m_PathLength);
+                    if (!path_done && dist_to_res > arrive_radius)
+                        return;   // UpdateMovement advances the waypoint index
+
+                    // Path finished but not close to the resource: do not harvest from here.
+                    if (dist_to_res > arrive_radius)
+                    {
+                        KLS_WARN("Gather: path ended {:.2f} m from resource (radius {:.2f} m) — not harvesting",
+                            dist_to_res, arrive_radius);
+                        cmd.m_State = KLS_UnitState::Idle;
+                        cmd.m_GatherPhase = KLS_GatherPhase::None;
+                        return;
+                    }
+
+                    // The node may be gone by the time we arrive.
                     KLSC_ResourceNode node;
                     if (!cmd.m_TargetResourceEntity.isValid() ||
                         !m_World->getComponent(cmd.m_TargetResourceEntity, node) ||
@@ -390,6 +513,30 @@ namespace KLS::core
                     KLSC_ResourceNode node;
                     if (!m_World->getComponent(cmd.m_TargetResourceEntity, node) || node.m_RemainingAmount <= 0.0f)
                     {
+                        // Node gone/depleted while we were harvesting (or before the first
+                        // take) — try retarget, else return with whatever we're carrying.
+                        if (cmd.m_TargetResourceEntity.isValid())
+                        {
+                            KLSC_Transform resTransform;
+                            KLS::KLS_WorldPos nodePos = {};
+                            if (m_World->getComponent(cmd.m_TargetResourceEntity, resTransform))
+                            {
+                                nodePos.m_x = static_cast<int64_t>(resTransform.m_Translation[0] * KLS::COORD_SCALE);
+                                nodePos.m_z = static_cast<int64_t>(resTransform.m_Translation[2] * KLS::COORD_SCALE);
+                            }
+                            const KLS_ResourceType nodeType = node.m_Type;
+
+                            if (node.m_OccupancyReservation != 0 && m_OccupancyMgr)
+                                m_OccupancyMgr->Release(node.m_OccupancyReservation);
+                            m_World->destroyEntity(cmd.m_TargetResourceEntity);
+                            cmd.m_TargetResourceEntity = {};
+
+                            constexpr float k_GatherRetargetRadius = 15.0f;
+                            KLS_Entity next = KLS_WorldQuery::FindNearestResource(m_World, nodePos, nodeType, k_GatherRetargetRadius);
+                            if (next.isValid() && StartGoingToResource(cmd, unit, transform, next))
+                                return;
+                        }
+
                         if (cmd.m_CarriedAmount > 0.0f)
                         {
                             KLS_INFO("Gather: node depleted, returning to drop-off with {}", cmd.m_CarriedAmount);
@@ -399,7 +546,6 @@ namespace KLS::core
                         {
                             cmd.m_State = KLS_UnitState::Idle;
                             cmd.m_GatherPhase = KLS_GatherPhase::None;
-							KLS_WARN("Gather: node depleted and no resources carried, setting state to Idle");
                         }
                         return;
                     }
@@ -431,10 +577,44 @@ namespace KLS::core
 
                         if (node.m_RemainingAmount <= 0.0f)
                         {
-                            KLS_INFO("Gather: node depleted and destroyed");
-                            if (node.m_OccupancyReservation != 0 && m_OccupancyMgr) m_OccupancyMgr->Release(node.m_OccupancyReservation);
+                            KLS_INFO("Gather: node depleted");
+
+                            // Capture the node's position + type before destroying it.
+                            KLSC_Transform resTransform;
+                            KLS::KLS_WorldPos nodePos = {};
+                            if (m_World->getComponent(cmd.m_TargetResourceEntity, resTransform))
+                            {
+                                nodePos.m_x = static_cast<int64_t>(resTransform.m_Translation[0] * KLS::COORD_SCALE);
+                                nodePos.m_z = static_cast<int64_t>(resTransform.m_Translation[2] * KLS::COORD_SCALE);
+                            }
+                            const KLS_ResourceType nodeType = node.m_Type;
+
+                            if (node.m_OccupancyReservation != 0 && m_OccupancyMgr)
+                                m_OccupancyMgr->Release(node.m_OccupancyReservation);
                             m_World->destroyEntity(cmd.m_TargetResourceEntity);
                             cmd.m_TargetResourceEntity = {};
+
+                            // Retarget: continue harvesting at a nearby node of the same type.
+                            constexpr float k_GatherRetargetRadius = 15.0f;
+                            KLS_Entity next = KLS_WorldQuery::FindNearestResource(m_World, nodePos, nodeType, k_GatherRetargetRadius);
+                            if (next.isValid())
+                            {
+                                KLS_INFO("Gather: node depleted, retargeting to nearby node");
+                                if (StartGoingToResource(cmd, unit, transform, next))
+                                    return;
+                            }
+
+                            // No retarget node (or no path): fall back.
+                            if (cmd.m_CarriedAmount > 0.0f)
+                            {
+                                KLS_INFO("Gather: node depleted, returning to drop-off with {}", cmd.m_CarriedAmount);
+                                cmd.m_GatherPhase = KLS_GatherPhase::ReturningToDropOff;
+                                return;
+                            }
+
+                            cmd.m_State = KLS_UnitState::Idle;
+                            cmd.m_GatherPhase = KLS_GatherPhase::None;
+                            return;
                         }
                     }
 
@@ -448,10 +628,8 @@ namespace KLS::core
                 }
                 case KLS_GatherPhase::ReturningToDropOff:
                 {
-
                     if (cmd.m_CarriedAmount <= 0.0f)
                     {
-                        KLS_WARN("Gather command: entity {} has no resources to drop off, setting state to Idle", static_cast<uint32_t>(entity.getWorldId()));
                         cmd.m_State = KLS_UnitState::Idle;
                         cmd.m_GatherPhase = KLS_GatherPhase::None;
                         return;
@@ -465,63 +643,11 @@ namespace KLS::core
                     KLS_Entity dropOff = KLS_WorldQuery::FindNearestDropOff(
                         m_World, m_Db, pos, cmd.m_CarriedType, 200.0f);
 
-					KLS_WARN("ReturningToDropOff: entity {} carrying {} x{} looking for drop-off near ({}, {})",
-						static_cast<uint32_t>(entity.getWorldId()),
-						static_cast<int>(cmd.m_CarriedType), cmd.m_CarriedAmount,
-						transform.m_Translation[0], transform.m_Translation[2]);
-
                     if (!dropOff.isValid())
                     {
                         KLS_WARN("ReturningToDropOff: no drop-off found for type {} near ({}, {})",
                             static_cast<int>(cmd.m_CarriedType),
                             transform.m_Translation[0], transform.m_Translation[2]);
-
-#ifdef KLS_AOE_DEBUG_DEPOSIT_WITHOUT_DROPOFF
-                        if (m_Resources)
-                        {
-                            const int32_t amount = static_cast<int32_t>(cmd.m_CarriedAmount + 0.5f);
-                            switch (cmd.m_CarriedType)
-                            {
-                            case KLS_ResourceType::Gold: m_Resources->m_Gold += amount; break;
-                            case KLS_ResourceType::Wood: m_Resources->m_Wood += amount; break;
-                            case KLS_ResourceType::Food: m_Resources->m_Food += amount; break;
-                            default: break;
-                            }
-                            KLS_INFO("DEBUG deposit {} → Gold={} Wood={} Food={}", amount,
-                                m_Resources->m_Gold, m_Resources->m_Wood, m_Resources->m_Food);
-                        }
-                        cmd.m_CarriedAmount = 0.0f;
-                        cmd.m_CarriedType = KLS_ResourceType::None;
-
-                        KLSC_ResourceNode node;
-                        if (cmd.m_TargetResourceEntity.isValid() &&
-                            m_World->getComponent(cmd.m_TargetResourceEntity, node) &&
-                            node.m_RemainingAmount > 0.0f)
-                        {
-                            KLSC_Transform resTransform;
-                            if (m_World->getComponent(cmd.m_TargetResourceEntity, resTransform))
-                            {
-                                KLS::KLS_WorldPos resPos(
-                                    static_cast<int64_t>(resTransform.m_Translation[0] * KLS::COORD_SCALE), 0,
-                                    static_cast<int64_t>(resTransform.m_Translation[2] * KLS::COORD_SCALE)
-                                );
-                                std::vector<KLS::KLS_WorldPos> path;
-                                if (m_NavMgr->FindPath(pos, resPos, unit.m_MoveProfile, path) == KLS::KLS_PathStatus::Success)
-                                {
-                                    cmd.m_Destination = resPos;
-                                    cmd.m_PathLength = static_cast<uint32_t>(std::min<size_t>(path.size(), MAX_PATH_WAYPOINTS));
-                                    for (uint32_t j = 0; j < cmd.m_PathLength; ++j) cmd.m_Path[j] = path[j];
-                                    cmd.m_CurrentPathIndex = (cmd.m_PathLength > 1) ? 1 : cmd.m_PathLength;
-                                    cmd.m_GatherPhase = KLS_GatherPhase::GoingToResource;
-                                    return;
-                                }
-                            }
-                        }
-                        cmd.m_State = KLS_UnitState::Idle;
-                        cmd.m_GatherPhase = KLS_GatherPhase::None;
-                        return;
-#endif
-
                         cmd.m_State = KLS_UnitState::Idle;
                         cmd.m_GatherPhase = KLS_GatherPhase::None;
                         return;
@@ -566,21 +692,7 @@ namespace KLS::core
 
                         const auto blocked = [this](const KLS::KLS_AABB& box) -> bool
                             {
-                                if (!m_World) return false;
-                                const float min_x = static_cast<float>(box.m_min.m_x) / KLS::COORD_SCALE;
-                                const float max_x = static_cast<float>(box.m_max.m_x) / KLS::COORD_SCALE;
-                                const float min_z = static_cast<float>(box.m_min.m_z) / KLS::COORD_SCALE;
-                                const float max_z = static_cast<float>(box.m_max.m_z) / KLS::COORD_SCALE;
-                                bool b = false;
-                                m_World->forEach<KLSC_Transform, KLSC_Unit>(
-                                    [&](KLS_Entity, KLSC_Transform& t, KLSC_Unit&)
-                                    {
-                                        if (b) return;
-                                        const float x = t.m_Translation[0];
-                                        const float z = t.m_Translation[2];
-                                        if (x >= min_x && x <= max_x && z >= min_z && z <= max_z) b = true;
-                                    });
-                                return b;
+                                return IsSpawnCellBlocked(box, KLS_Entity{});
                             };
 
                         if (m_OccupancyMgr->FindNearestFreeCell(footprint, 8, approach, blocked))
@@ -639,48 +751,15 @@ namespace KLS::core
                     cmd.m_CarriedType = KLS_ResourceType::None;
                     cmd.m_TargetDropOffEntity = {};
 
+                    // Head back to the resource (if the node still has resources) via the
+                    // shared StartGoingToResource helper.
                     KLSC_ResourceNode node;
                     if (cmd.m_TargetResourceEntity.isValid() &&
                         m_World->getComponent(cmd.m_TargetResourceEntity, node) &&
                         node.m_RemainingAmount > 0.0f)
                     {
-                        KLSC_Transform resTransform;
-                        if (m_World->getComponent(cmd.m_TargetResourceEntity, resTransform))
-                        {
-                            KLS::KLS_WorldPos resPos(
-                                static_cast<int64_t>(resTransform.m_Translation[0] * KLS::COORD_SCALE), 0,
-                                static_cast<int64_t>(resTransform.m_Translation[2] * KLS::COORD_SCALE)
-                            );
-                            KLS::KLS_WorldPos start(
-                                static_cast<int64_t>(transform.m_Translation[0] * KLS::COORD_SCALE), 0,
-                                static_cast<int64_t>(transform.m_Translation[2] * KLS::COORD_SCALE)
-                            );
-
-                            // Path to a free cell adjacent to the node, not to the node centre
-                            // (which is inside its own NavigationObstacle reservation).
-                            KLS::KLS_WorldPos approach = resPos;
-                            if (m_OccupancyMgr)
-                            {
-                                const int64_t wr = KLS::NAV_GRID_CELL_SIZE_UNITS / 2;
-                                KLS::KLS_AABB search;
-                                search.m_min = KLS::KLS_WorldPos(resPos.m_x - wr, 0, resPos.m_z - wr);
-                                search.m_max = KLS::KLS_WorldPos(resPos.m_x + wr, 0, resPos.m_z + wr);
-                                KLS::KLS_WorldPos found;
-                                if (m_OccupancyMgr->FindNearestFreeCell(search, 6, found))
-                                    approach = found;
-                            }
-
-                            std::vector<KLS::KLS_WorldPos> path;
-                            if (m_NavMgr->FindPath(start, approach, unit.m_MoveProfile, path) == KLS::KLS_PathStatus::Success)
-                            {
-                                cmd.m_Destination = approach;
-                                cmd.m_PathLength = static_cast<uint32_t>(std::min<size_t>(path.size(), MAX_PATH_WAYPOINTS));
-                                for (uint32_t j = 0; j < cmd.m_PathLength; ++j) cmd.m_Path[j] = path[j];
-                                cmd.m_CurrentPathIndex = (cmd.m_PathLength > 1) ? 1 : cmd.m_PathLength;
-                                cmd.m_GatherPhase = KLS_GatherPhase::GoingToResource;
-                                return;
-                            }
-                        }
+                        if (StartGoingToResource(cmd, unit, transform, cmd.m_TargetResourceEntity))
+                            return;
                     }
 
                     cmd.m_State = KLS_UnitState::Idle;
@@ -943,5 +1022,366 @@ namespace KLS::core
             }
         }
     }
+
+    void KLS_CommandSystem::UpdateBuilding(float delta_time)
+    {
+        if (!m_World || !m_Db) return;
+
+        m_World->forEach<KLSC_Unit, KLSC_Transform, KLSC_UnitCommand>(
+            [this, delta_time](KLS_Entity entity, KLSC_Unit& unit, KLSC_Transform& transform, KLSC_UnitCommand& cmd)
+            {
+                if (cmd.m_State != KLS_UnitState::Building) return;
+                if (!cmd.m_TargetBuildingEntity.isValid())
+                {
+                    cmd.m_State = KLS_UnitState::Idle;
+                    return;
+                }
+
+                KLSC_Transform buildingT;
+                KLSC_Building building;
+                if (!m_World->getComponent(cmd.m_TargetBuildingEntity, buildingT) ||
+                    !m_World->getComponent(cmd.m_TargetBuildingEntity, building))
+                {
+                    cmd.m_State = KLS_UnitState::Idle;
+                    cmd.m_TargetBuildingEntity = {};
+                    return;
+                }
+
+                const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(building.m_DefId);
+                if (!bdef)
+                {
+                    cmd.m_State = KLS_UnitState::Idle;
+                    cmd.m_TargetBuildingEntity = {};
+                    return;
+                }
+
+                // Still walking to the approach cell?
+                const bool path_done = (cmd.m_PathLength == 0) || (cmd.m_CurrentPathIndex >= cmd.m_PathLength);
+                if (!path_done)
+                    return;   // UpdateMovement advances the waypoint index
+
+                // --- Worker is at the approach cell. Range check: still near the footprint? ---
+                const float half_x_m = bdef->m_SizeX * 0.5f;
+                const float half_z_m = bdef->m_SizeZ * 0.5f;
+                const float reach = std::max(half_x_m, half_z_m) + unit.m_Radius + 1.5f;
+
+                const float dx = transform.m_Translation[0] - buildingT.m_Translation[0];
+                const float dz = transform.m_Translation[2] - buildingT.m_Translation[2];
+                const float dist_to_building = std::sqrt(dx * dx + dz * dz);
+
+                if (dist_to_building > reach)
+                {
+                    // Out of range — re-path to the approach cell.
+                    KLS::KLS_WorldPos search_center(
+                        static_cast<int64_t>((buildingT.m_Translation[0] + half_x_m + 1.5f) * KLS::COORD_SCALE), 0,
+                        static_cast<int64_t>(buildingT.m_Translation[2] * KLS::COORD_SCALE));
+
+                    KLS::KLS_WorldPos approach = search_center;
+                    if (m_OccupancyMgr)
+                    {
+                        const int64_t wr = KLS::NAV_GRID_CELL_SIZE_UNITS / 2;
+                        KLS::KLS_AABB footprint;
+                        footprint.m_min = KLS::KLS_WorldPos(search_center.m_x - wr, 0, search_center.m_z - wr);
+                        footprint.m_max = KLS::KLS_WorldPos(search_center.m_x + wr, 0, search_center.m_z + wr);
+                        KLS::KLS_WorldPos found;
+                        if (m_OccupancyMgr->FindNearestFreeCell(footprint, 8, found))
+                            approach = found;
+                    }
+
+                    KLS::KLS_WorldPos start(
+                        static_cast<int64_t>(transform.m_Translation[0] * KLS::COORD_SCALE), 0,
+                        static_cast<int64_t>(transform.m_Translation[2] * KLS::COORD_SCALE));
+
+                    std::vector<KLS::KLS_WorldPos> path;
+                    if (m_NavMgr->FindPath(start, approach, unit.m_MoveProfile, path) == KLS::KLS_PathStatus::Success)
+                    {
+                        cmd.m_Destination = approach;
+                        cmd.m_PathLength = static_cast<uint32_t>(std::min<size_t>(path.size(), MAX_PATH_WAYPOINTS));
+                        for (uint32_t j = 0; j < cmd.m_PathLength; ++j) cmd.m_Path[j] = path[j];
+                        cmd.m_CurrentPathIndex = (cmd.m_PathLength > 1) ? 1 : cmd.m_PathLength;
+                        m_World->setComponent(entity, cmd);
+                        return;
+                    }
+
+                    // No path back — give up on this build order.
+                    cmd.m_State = KLS_UnitState::Idle;
+                    cmd.m_TargetBuildingEntity = {};
+                    m_World->setComponent(entity, cmd);
+                    return;
+                }
+
+                // --- First arrival flips Site -> UnderConstruction ---
+                if (building.m_BuildState == KLS_BuildingState::Site)
+                    building.m_BuildState = KLS_BuildingState::UnderConstruction;
+
+                // --- Advance progress ---
+                if (building.m_BuildState == KLS_BuildingState::UnderConstruction)
+                {
+                    const float build_time = std::max(building.m_BuildTime, 0.001f);
+                    building.m_BuildProgress += delta_time / build_time;
+
+                    if (building.m_BuildProgress >= 1.0f)
+                    {
+                        building.m_BuildProgress = 1.0f;
+                        building.m_BuildState = KLS_BuildingState::Constructed;
+                    }
+
+                    WriteBuildingVisualScale(building, buildingT, *bdef);
+                    m_World->setComponent(cmd.m_TargetBuildingEntity, building);
+                    m_World->setComponent(cmd.m_TargetBuildingEntity, buildingT);
+                }
+
+                // --- Worker done when the building is constructed ---
+                if (building.m_BuildState == KLS_BuildingState::Constructed)
+                {
+                    cmd.m_State = KLS_UnitState::Idle;
+                    cmd.m_TargetBuildingEntity = {};
+                    m_World->setComponent(entity, cmd);
+                }
+            });
+    }
+
+    void KLS_CommandSystem::WriteBuildingVisualScale(KLSC_Building& b, KLSC_Transform& t, const KLS_BuildingDef& bdef)
+    {
+        float fraction = 1.0f;
+        switch (b.m_BuildState)
+        {
+        case KLS_BuildingState::Site:
+            fraction = k_SiteScaleFraction;
+            break;
+        case KLS_BuildingState::UnderConstruction:
+            fraction = k_ConstructStartFraction
+                + (1.0f - k_ConstructStartFraction) * std::clamp(b.m_BuildProgress, 0.0f, 1.0f);
+            break;
+        case KLS_BuildingState::Constructed:
+        default:
+            fraction = 1.0f;
+            break;
+        }
+
+        const float s = bdef.m_ModelScale * fraction;
+        t.m_Scale[0] = s;
+        t.m_Scale[1] = s;
+        t.m_Scale[2] = s;
+    }
+
+    bool KLS_CommandSystem::StartGoingToResource(KLSC_UnitCommand& cmd, const KLSC_Unit& unit,
+        const KLSC_Transform& transform, KLS_Entity resourceEntity)
+    {
+        if (!m_World || !m_NavMgr || !resourceEntity.isValid()) return false;
+
+        KLSC_Transform resTransform;
+        if (!m_World->getComponent(resourceEntity, resTransform)) return false;
+
+        const KLS::KLS_WorldPos resPos(
+            static_cast<int64_t>(resTransform.m_Translation[0] * KLS::COORD_SCALE), 0,
+            static_cast<int64_t>(resTransform.m_Translation[2] * KLS::COORD_SCALE));
+
+        // Approach cell adjacent to the resource node (the node reserves its own
+        // footprint as a NavigationObstacle, so its centre cell is not walkable).
+        KLS::KLS_WorldPos approach = resPos;
+        if (m_OccupancyMgr)
+        {
+            const int64_t wr = KLS::NAV_GRID_CELL_SIZE_UNITS / 2;
+            KLS::KLS_AABB search;
+            search.m_min = KLS::KLS_WorldPos(resPos.m_x - wr, 0, resPos.m_z - wr);
+            search.m_max = KLS::KLS_WorldPos(resPos.m_x + wr, 0, resPos.m_z + wr);
+
+            const auto blocked = [this](const KLS::KLS_AABB& box) -> bool
+                {
+                    return IsSpawnCellBlocked(box, KLS_Entity{});
+                };
+
+            KLS::KLS_WorldPos found;
+            if (m_OccupancyMgr->FindNearestFreeCell(search, 6, found, blocked))
+                approach = found;
+        }
+
+        KLS::KLS_WorldPos start(
+            static_cast<int64_t>(transform.m_Translation[0] * KLS::COORD_SCALE), 0,
+            static_cast<int64_t>(transform.m_Translation[2] * KLS::COORD_SCALE));
+
+        std::vector<KLS::KLS_WorldPos> path;
+        if (m_NavMgr->FindPath(start, approach, unit.m_MoveProfile, path) != KLS::KLS_PathStatus::Success)
+            return false;
+
+        cmd.m_State = KLS_UnitState::Gathering;
+        cmd.m_GatherPhase = KLS_GatherPhase::GoingToResource;
+        cmd.m_TargetResourceEntity = resourceEntity;
+        cmd.m_TargetDropOffEntity = {};
+        cmd.m_Destination = approach;
+        cmd.m_GatherTimer = 0.0f;
+        cmd.m_PathLength = static_cast<uint32_t>(std::min<size_t>(path.size(), MAX_PATH_WAYPOINTS));
+        for (uint32_t j = 0; j < cmd.m_PathLength; ++j) cmd.m_Path[j] = path[j];
+        cmd.m_CurrentPathIndex = (cmd.m_PathLength > 1) ? 1 : cmd.m_PathLength;
+        return true;
+    }
+
+    bool KLS_CommandSystem::StartMove(KLSC_UnitCommand& cmd, const KLSC_Unit& unit, const KLSC_Transform& transform,
+        const KLS::KLS_WorldPos& destination)
+    {
+        if (!m_World || !m_NavMgr) return false;
+
+        const KLS::KLS_WorldPos start(
+            static_cast<int64_t>(transform.m_Translation[0] * KLS::COORD_SCALE), 0,
+            static_cast<int64_t>(transform.m_Translation[2] * KLS::COORD_SCALE));
+
+        std::vector<KLS::KLS_WorldPos> path;
+        if (m_NavMgr->FindPath(start, destination, unit.m_MoveProfile, path) != KLS::KLS_PathStatus::Success)
+            return false;
+
+        if (path.size() > MAX_PATH_WAYPOINTS)
+            KLS_WARN("StartMove: path has {} waypoints, exceeding MAX_PATH_WAYPOINTS ({}); truncating.", path.size(), MAX_PATH_WAYPOINTS);
+
+        cmd.m_State = KLS_UnitState::Moving;
+        cmd.m_Destination = destination;
+        cmd.m_PathLength = static_cast<uint32_t>(std::min<size_t>(path.size(), MAX_PATH_WAYPOINTS));
+        for (uint32_t j = 0; j < cmd.m_PathLength; ++j) cmd.m_Path[j] = path[j];
+        cmd.m_CurrentPathIndex = (cmd.m_PathLength > 1) ? 1 : cmd.m_PathLength;
+        return true;
+    }
+
+    bool KLS_CommandSystem::StartBuildOrder(KLSC_UnitCommand& cmd, const KLSC_Unit& unit, const KLSC_Transform& transform,
+        KLS_Entity buildingEntity)
+    {
+        if (!m_World || !m_NavMgr || !buildingEntity.isValid()) return false;
+
+        KLSC_Transform buildingT;
+        KLSC_Building building;
+        if (!m_World->getComponent(buildingEntity, buildingT) ||
+            !m_World->getComponent(buildingEntity, building))
+            return false;
+
+        const KLS::core::KLS_BuildingDef* bdef = m_Db ? m_Db->GetBuildingDef(building.m_DefId) : nullptr;
+        if (!bdef) return false;
+
+        const float half_x_m = bdef->m_SizeX * 0.5f;
+        const float half_z_m = bdef->m_SizeZ * 0.5f;
+        const float building_x = buildingT.m_Translation[0];
+        const float building_z = buildingT.m_Translation[2];
+
+        KLS::KLS_WorldPos search_center(
+            static_cast<int64_t>((building_x + half_x_m + 1.5f) * KLS::COORD_SCALE), 0,
+            static_cast<int64_t>(building_z * KLS::COORD_SCALE));
+
+        KLS::KLS_WorldPos approach = search_center;
+        if (m_OccupancyMgr)
+        {
+            const int64_t wr = KLS::NAV_GRID_CELL_SIZE_UNITS / 2;
+            KLS::KLS_AABB footprint;
+            footprint.m_min = KLS::KLS_WorldPos(search_center.m_x - wr, 0, search_center.m_z - wr);
+            footprint.m_max = KLS::KLS_WorldPos(search_center.m_x + wr, 0, search_center.m_z + wr);
+
+            const auto blocked = [this](const KLS::KLS_AABB& box) -> bool
+                {
+                    return IsSpawnCellBlocked(box, KLS_Entity{});
+                };
+
+            KLS::KLS_WorldPos found;
+            if (m_OccupancyMgr->FindNearestFreeCell(footprint, 8, found, blocked))
+                approach = found;
+        }
+
+        const KLS::KLS_WorldPos start(
+            static_cast<int64_t>(transform.m_Translation[0] * KLS::COORD_SCALE), 0,
+            static_cast<int64_t>(transform.m_Translation[2] * KLS::COORD_SCALE));
+
+        std::vector<KLS::KLS_WorldPos> path;
+        if (m_NavMgr->FindPath(start, approach, unit.m_MoveProfile, path) != KLS::KLS_PathStatus::Success)
+        {
+            KLS_WARN("StartBuildOrder: no path to building approach ({}, {}) m",
+                static_cast<float>(approach.m_x) / KLS::COORD_SCALE,
+                static_cast<float>(approach.m_z) / KLS::COORD_SCALE);
+            return false;
+        }
+
+        cmd.m_State = KLS_UnitState::Building;
+        cmd.m_TargetBuildingEntity = buildingEntity;
+        cmd.m_Destination = approach;
+        cmd.m_PathLength = static_cast<uint32_t>(std::min<size_t>(path.size(), MAX_PATH_WAYPOINTS));
+        for (uint32_t j = 0; j < cmd.m_PathLength; ++j) cmd.m_Path[j] = path[j];
+        cmd.m_CurrentPathIndex = (cmd.m_PathLength > 1) ? 1 : cmd.m_PathLength;
+        return true;
+    }
+
+    bool KLS_CommandSystem::StartPatrol(KLSC_UnitCommand& cmd, const KLSC_Unit& unit, const KLSC_Transform& transform,
+        const KLS::KLS_WorldPos& point_a, const KLS::KLS_WorldPos& point_b)
+    {
+        if (!m_World || !m_NavMgr) return false;
+
+        // Start heading to A (the first click), then B, then A, ...
+        if (!StartMove(cmd, unit, transform, point_a))
+            return false;
+
+        cmd.m_State = KLS_UnitState::Patrolling;
+        cmd.m_PatrolPointA = point_a;
+        cmd.m_PatrolPointB = point_b;
+        cmd.m_PatrolHeadingToB = false;   // currently heading to A (the first leg)
+        return true;
+    }
+
+    void KLS_CommandSystem::StartOrder(KLS_Entity entity, KLS_UnitOrder& order)
+    {
+        KLSC_Unit unit;
+        KLSC_Transform transform;
+        KLSC_UnitCommand cmd;
+        if (!m_World->getComponent(entity, unit) || !m_World->getComponent(entity, transform))
+            return;
+
+        // Reset the current command so the new order starts clean (drop carried, clear
+        // gather/build/path state). This is the "start fresh" that both replace and
+        // advance (after the previous order completed) want.
+        cmd = KLSC_UnitCommand{};
+        cmd.m_State = KLS_UnitState::Idle;
+
+        bool started = false;
+        switch (order.m_Type)
+        {
+        case KLS_UnitOrder::Type::Move:
+            started = StartMove(cmd, unit, transform, order.m_TargetPos);
+            break;
+        case KLS_UnitOrder::Type::Gather:
+            started = StartGoingToResource(cmd, unit, transform, order.m_TargetEntity);
+            break;
+        case KLS_UnitOrder::Type::Build:
+            started = StartBuildOrder(cmd, unit, transform, order.m_TargetEntity);
+            break;
+        case KLS_UnitOrder::Type::Patrol:
+            started = StartPatrol(cmd, unit, transform, order.m_TargetPos, order.m_TargetPos2);
+            break;
+        case KLS_UnitOrder::Type::Stop:
+        default:
+            started = true;   // Idle — nothing to start
+            break;
+        }
+
+        m_World->setComponent(entity, cmd);
+    }
+
+    void KLS_CommandSystem::AdvanceCommandQueues()
+    {
+        if (!m_World) return;
+
+        m_World->forEach<KLSC_Unit, KLSC_Transform, KLSC_UnitCommand, KLSC_UnitCommandQueue>(
+            [this](KLS_Entity entity, KLSC_Unit& unit, KLSC_Transform& transform, KLSC_UnitCommand& cmd, KLSC_UnitCommandQueue& queue)
+            {
+                if (cmd.m_State != KLS_UnitState::Idle) return;
+                if (queue.m_Count == 0) return;
+
+                KLS_UnitOrder order = queue.m_Pending[0];
+                for (uint8_t i = 1; i < queue.m_Count; ++i)
+                    queue.m_Pending[i - 1] = queue.m_Pending[i];
+                queue.m_Count--;
+
+                m_World->setComponent(entity, queue);
+
+                StartOrder(entity, order);
+            });
+    }
+
+
+
+
+
 
 }

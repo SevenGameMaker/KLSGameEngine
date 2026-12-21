@@ -31,7 +31,7 @@ namespace KLS
             transform.m_Scale[0] = 1.0f; transform.m_Scale[1] = 1.0f; transform.m_Scale[2] = 1.0f;
 
             const float yaw = 0.0f;
-            const float pitch = -0.6f;
+            const float pitch = -0.9f;
             const float cy = std::cos(yaw * 0.5f), sy = std::sin(yaw * 0.5f);
             const float cp = std::cos(pitch * 0.5f), sp = std::sin(pitch * 0.5f);
             transform.m_Rotation[0] = cy * sp; transform.m_Rotation[1] = -sy * cp; transform.m_Rotation[2] = sy * sp; transform.m_Rotation[3] = cy * cp;
@@ -60,7 +60,7 @@ namespace KLS
             control.m_TargetZ = 0.0f;
 
             control.m_Yaw = 0.0f;
-            control.m_Pitch = -0.5f;       // ~-28°, looking down
+            control.m_Pitch = -0.7f;       // ~-28°, looking down
             control.m_Distance = 60.0f;    // meters from target
 
             control.m_MinDistance = 15.0f;
@@ -145,6 +145,7 @@ namespace KLS
             world->setComponent(e, cmd);
             world->setComponent(e, off);
             world->setComponent(e, pb);
+            world->setComponent(e, KLSC_UnitCommandQueue{});   // per-unit pending order queue
             world->setComponent(e, KLSC_Selectable{});
 
             if (def->m_GatherRate > 0.0f)
@@ -255,13 +256,13 @@ namespace KLS
             TrackEntity(e);
         }
 
-        bool Level_Game::placeBuilding(const std::string& typeName, float x, float z)
+        KLS::core::KLS_Entity Level_Game::placeBuilding(const std::string& typeName, float x, float z)
         {
             auto* world = getECSWorld();
-            if (!world) return false;
+            if (!world) return {};
 
             const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDefByName(typeName);
-            if (!bdef) return false;
+            if (!bdef) return {};
 
             KLS::KLS_WorldPos buildPos(
                 static_cast<int64_t>(x * KLS::COORD_SCALE), 0,
@@ -276,8 +277,6 @@ namespace KLS
             bounds.m_max = KLS::KLS_WorldPos(buildPos.m_x + half_x, 0, buildPos.m_z + half_z);
 
             // Validate against the same rule the ghost used, before any side effects.
-            // The terrain flatten below would otherwise mask a steep site (it would
-            // flatten the very slope the placement query checks for).
             {
                 const KLS::KLS_PlacementQuery placement = MakePlacementQuery();
                 const KLS::KLS_PlacementResult placementResult = placement.TestFootprint(bounds);
@@ -285,18 +284,15 @@ namespace KLS
                 {
                     KLS_WARN("placeBuilding: refusing '{}' at ({}, {}) m — blocked ({})",
                         typeName, x, z, static_cast<int>(placementResult.m_Block));
-                    return false;
+                    return {};
                 }
             }
 
             // Flatten to the building's current center height, not to sea level (0).
-            // Sample first, then flatten to that sampled height so the building
-            // sits flush with the surrounding terrain instead of hovering or sinking.
             float y = GetTerrainHeight(x, z);
             m_TerrainMgr->ModifyElevation(buildPos, static_cast<int32_t>(y * 1000.0f), 8.0f);
 
-            // Refresh the visible terrain meshes for every tile overlapping the
-            // flattened area (8 m radius around the build site).
+            // Refresh the visible terrain meshes for every tile overlapping the flattened area.
             {
                 constexpr int64_t kFlattenRadiusUnits = 8 * KLS::COORD_SCALE;
                 const int64_t min_tx = KLS::KLS_FloorDiv(buildPos.m_x - kFlattenRadiusUnits, KLS::TERRAIN_TILE_SIZE_UNITS);
@@ -316,7 +312,7 @@ namespace KLS
 
             std::string buildingName = typeName + "_" + std::to_string(m_NextEntityId++);
             KLS_Entity building = world->createEntity(buildingName);
-            if (!building.isValid()) return false;
+            if (!building.isValid()) return {};
 
             KLSC_Transform t;
             t.m_Translation[0] = x;
@@ -341,6 +337,12 @@ namespace KLS
 
             KLSC_Building b;
             b.m_DefId = bdef->m_Id;
+            b.m_BuildState = (bdef->m_BuildTime > 0.0f) ? KLS_BuildingState::Site : KLS_BuildingState::Constructed;
+            b.m_BuildProgress = 0.0f;
+            b.m_BuildTime = bdef->m_BuildTime;
+
+            // Visual scale for the site (small) vs an instant-constructed building (full).
+            KLS_CommandSystem::WriteBuildingVisualScale(b, t, *bdef);
 
             world->setComponent(building, t);
             world->setComponent(building, m);
@@ -365,13 +367,24 @@ namespace KLS
             pq.m_RallyPoint.m_z = buildPos.m_z + half_z + 4 * KLS::COORD_SCALE;
             world->setComponent(building, pq);
 
-            KLS_INFO("placeBuilding: '{}' at ({}, {}) m, y={} m, rally=({}, {}) m",
+            KLS_INFO("placeBuilding: '{}' at ({}, {}) m, y={} m, rally=({}, {}) m, state={} buildTime={}",
                 typeName, x, z, y,
                 static_cast<float>(pq.m_RallyPoint.m_x) / KLS::COORD_SCALE,
-                static_cast<float>(pq.m_RallyPoint.m_z) / KLS::COORD_SCALE);
+                static_cast<float>(pq.m_RallyPoint.m_z) / KLS::COORD_SCALE,
+                static_cast<int>(b.m_BuildState), b.m_BuildTime);
 
             TrackEntity(building);
-            return true;
+            return building;
+        }
+
+        void Level_Game::SpawnCommandPing(const KLS::KLS_WorldPos& pos, ImU32 color)
+        {
+            KLS_AOE_CommandPing ping;
+            ping.m_Pos = pos;
+            ping.m_Age = 0.0f;
+            ping.m_Duration = 0.5f;
+            ping.m_Color = color;
+            m_Input.m_CommandPings.push_back(ping);
         }
 
         void Level_Game::spawnTerrainVisuals()

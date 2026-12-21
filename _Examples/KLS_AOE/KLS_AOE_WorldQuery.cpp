@@ -34,6 +34,7 @@ namespace KLS::core
         return KLS_ECSWorldQuery::FindNearest<KLSC_Building>(world, center, max_radius_m,
             [db, bit](KLS_Entity, KLSC_Building& building) -> bool
             {
+                if (building.m_BuildState != KLS_BuildingState::Constructed) return false;
                 const KLS::core::KLS_BuildingDef* def = db->GetBuildingDef(building.m_DefId);
                 if (!def) return false;
                 return (def->m_AcceptsResources & bit) != 0;

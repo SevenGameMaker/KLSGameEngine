@@ -72,7 +72,9 @@ namespace KLS
                 const KLSC_Transform& camTransform,
                 const KLSC_Camera& camComp,
                 const glm::vec4& viewportRect);
-            bool HandleResourceClick(KLS::KLS_WorldPos hitPos);
+            bool HandleBuildingClick(KLS::KLS_WorldPos hitPos, bool append);
+            bool HandleResourceClick(KLS::KLS_WorldPos hitPos, bool append);
+            bool HandlePatrolPlacementClick();
 
             // ---------------------------------------------------------------------
             // Creation and gameplay
@@ -81,7 +83,8 @@ namespace KLS
             bool spawnUnit(const std::string& typeName);
             KLS::core::KLS_Entity spawnUnitAt(const std::string& typeName, float x, float z);
             void spawnResourceNode(const std::string& typeName, float x, float z);
-            bool placeBuilding(const std::string& typeName, float x, float z);
+            KLS::core::KLS_Entity placeBuilding(const std::string& typeName, float x, float z);
+            void SpawnCommandPing(const KLS::KLS_WorldPos& pos, ImU32 color);
 
             void spawnTerrainVisuals();
             float GetTerrainHeight(float x, float z) const;
@@ -111,6 +114,7 @@ namespace KLS
             KLS_AOE_GuiResourceState m_GuiResources;
             KLS_AOE_InputState m_Input;
             KLS_AOE_BuildingPlacementState m_BuildingPlacement;
+            KLS_AOE_PatrolPlacementState m_PatrolPlacement;
 
             KLS::KLS_TerrainManager* m_TerrainMgr = nullptr;
             KLS::KLS_ModificationManager* m_ModMgr = nullptr;

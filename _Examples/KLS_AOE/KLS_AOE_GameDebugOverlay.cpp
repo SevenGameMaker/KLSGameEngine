@@ -22,7 +22,8 @@ namespace KLS::core
         KLS_Entity cameraEntity,
         const KLS_AOE_InputState* input,
         const KLS_AOE_BuildingPlacementState* placement,
-        const std::vector<KLS_Entity>* selectedUnits)
+        const std::vector<KLS_Entity>* selectedUnits,
+        const KLS_AOE_PatrolPlacementState* patrolPlacement)
         : m_World(world)
         , m_TerrainMgr(terrain)
         , m_NavMgr(nav)
@@ -32,6 +33,7 @@ namespace KLS::core
         , m_Input(input)
         , m_Placement(placement)
         , m_SelectedUnits(selectedUnits)
+        , m_PatrolPlacement(patrolPlacement)   
     {}
 
     void KLS_AOE_GameDebugOverlay::Draw()
@@ -41,7 +43,10 @@ namespace KLS::core
         if (m_ShowRally)         DrawRally();
         if (m_ShowOccupancyGrid) DrawOccupancyGrid();
         if (m_ShowHoveredCell)   DrawHoveredCell();
-        if (m_ShowSelectionRect) DrawSelectionRect();   // on top of the grid
+        if (m_ShowPatrolRoute)   DrawPatrolRoute();
+        DrawPatrolPlacementPreview();
+        DrawCommandPings();
+        if (m_ShowSelectionRect) DrawSelectionRect();
     }
 
     void KLS_AOE_GameDebugOverlay::DrawToggleWindow()
@@ -57,6 +62,7 @@ namespace KLS::core
         ImGui::Checkbox("Occupancy / placement grid", &m_ShowOccupancyGrid);
         ImGui::Checkbox("Hovered cell", &m_ShowHoveredCell);
         ImGui::Checkbox("Selection rectangle", &m_ShowSelectionRect);
+        ImGui::Checkbox("Patrol route", &m_ShowPatrolRoute);
         ImGui::End();
     }
 
@@ -528,4 +534,195 @@ namespace KLS::core
         draw_list->AddRectFilled(p1, p2, IM_COL32(0, 255, 0, 40));
         draw_list->AddRect(p1, p2, IM_COL32(0, 255, 0, 255));
     }
+
+    void KLS_AOE_GameDebugOverlay::DrawPatrolRoute()
+    {
+        if (!m_World || !m_SelectedUnits || m_SelectedUnits->empty()) return;
+
+        glm::mat4 vp_mat;
+        ImVec2 vp_size;
+        if (!BuildProjection(vp_mat, vp_size)) return;
+
+        auto project = [&](const glm::vec3& p, ImVec2& out) -> bool
+            {
+                glm::vec4 clip = vp_mat * glm::vec4(p, 1.0f);
+                if (clip.w <= 0.0f) return false;
+                glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                out = ImVec2((ndc.x * 0.5f + 0.5f) * vp_size.x,
+                    (1.0f - (ndc.y * 0.5f + 0.5f)) * vp_size.y);
+                return true;
+            };
+
+        ImDrawList* draw = ImGui::GetForegroundDrawList();
+
+        for (KLS_Entity entity : *m_SelectedUnits)
+        {
+            KLSC_UnitCommand cmd;
+            if (!m_World->getComponent(entity, cmd)) continue;
+            if (cmd.m_State != KLS_UnitState::Patrolling) continue;
+
+            const float ax = static_cast<float>(cmd.m_PatrolPointA.m_x) / KLS::COORD_SCALE;
+            const float az = static_cast<float>(cmd.m_PatrolPointA.m_z) / KLS::COORD_SCALE;
+            const float bx = static_cast<float>(cmd.m_PatrolPointB.m_x) / KLS::COORD_SCALE;
+            const float bz = static_cast<float>(cmd.m_PatrolPointB.m_z) / KLS::COORD_SCALE;
+
+            const float ay = SampleTerrainHeight(ax, az);
+            const float by = SampleTerrainHeight(bx, bz);
+
+            ImVec2 sa, sb;
+            const bool have_a = project(glm::vec3(ax, ay, az), sa);
+            const bool have_b = project(glm::vec3(bx, by, bz), sb);
+
+            // Dashed A <-> B line.
+            if (have_a && have_b)
+            {
+                const float dx = sb.x - sa.x;
+                const float dz = sb.y - sa.y;
+                const float len = std::sqrt(dx * dx + dz * dz);
+                const float dash = 8.0f;
+                const float gap = 4.0f;
+                const float step = dash + gap;
+                const int segments = static_cast<int>(len / step);
+                for (int i = 0; i < segments; ++i)
+                {
+                    const float t0 = (static_cast<float>(i) * step) / len;
+                    const float t1 = (static_cast<float>(i) * step + dash) / len;
+                    ImVec2 a(sa.x + dx * t0, sa.y + dz * t0);
+                    ImVec2 b(sa.x + dx * t1, sa.y + dz * t1);
+                    draw->AddLine(a, b, IM_COL32(0, 200, 255, 180), 2.0f);
+                }
+            }
+
+            // Markers at A and B — the current heading's target highlighted.
+            if (have_a)
+            {
+                const bool active = !cmd.m_PatrolHeadingToB;   // heading to A
+                draw->AddCircleFilled(sa, 5.0f, active ? IM_COL32(0, 200, 255, 255) : IM_COL32(0, 200, 255, 140));
+                draw->AddCircle(sa, 9.0f, IM_COL32(0, 200, 255, 255), 16, 2.0f);
+            }
+            if (have_b)
+            {
+                const bool active = cmd.m_PatrolHeadingToB;   // heading to B
+                draw->AddCircleFilled(sb, 5.0f, active ? IM_COL32(0, 200, 255, 255) : IM_COL32(0, 200, 255, 140));
+                draw->AddCircle(sb, 9.0f, IM_COL32(0, 200, 255, 255), 16, 2.0f);
+            }
+        }
+    }
+
+    void KLS_AOE_GameDebugOverlay::DrawPatrolPlacementPreview()
+    {
+        if (!m_PatrolPlacement || !m_PatrolPlacement->m_IsActive) return;
+
+        glm::mat4 vp_mat;
+        ImVec2 vp_size;
+        if (!BuildProjection(vp_mat, vp_size)) return;
+
+        auto project = [&](const glm::vec3& p, ImVec2& out) -> bool
+            {
+                glm::vec4 clip = vp_mat * glm::vec4(p, 1.0f);
+                if (clip.w <= 0.0f) return false;
+                glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                out = ImVec2((ndc.x * 0.5f + 0.5f) * vp_size.x,
+                    (1.0f - (ndc.y * 0.5f + 0.5f)) * vp_size.y);
+                return true;
+            };
+
+        ImDrawList* draw = ImGui::GetForegroundDrawList();
+
+        ImVec2 sa;
+        bool have_a = false;
+        if (m_PatrolPlacement->m_HasA)
+        {
+            const float ax = static_cast<float>(m_PatrolPlacement->m_A.m_x) / KLS::COORD_SCALE;
+            const float az = static_cast<float>(m_PatrolPlacement->m_A.m_z) / KLS::COORD_SCALE;
+            const float ay = SampleTerrainHeight(ax, az);
+            have_a = project(glm::vec3(ax, ay, az), sa);
+            if (have_a)
+            {
+                draw->AddCircleFilled(sa, 5.0f, IM_COL32(0, 200, 255, 255));
+                draw->AddCircle(sa, 9.0f, IM_COL32(0, 200, 255, 255), 16, 2.0f);
+            }
+        }
+
+        // Preview line from A to the cursor.
+        if (have_a && m_PatrolPlacement->m_HasPreview)
+        {
+            const float px = static_cast<float>(m_PatrolPlacement->m_PreviewPos.m_x) / KLS::COORD_SCALE;
+            const float pz = static_cast<float>(m_PatrolPlacement->m_PreviewPos.m_z) / KLS::COORD_SCALE;
+            const float py = SampleTerrainHeight(px, pz);
+
+            ImVec2 sp;
+            if (project(glm::vec3(px, py, pz), sp))
+            {
+                const float dx = sp.x - sa.x;
+                const float dz = sp.y - sa.y;
+                const float len = std::sqrt(dx * dx + dz * dz);
+                const float dash = 8.0f;
+                const float gap = 4.0f;
+                const float step = dash + gap;
+                const int segments = static_cast<int>(len / step);
+                for (int i = 0; i < segments; ++i)
+                {
+                    const float t0 = (static_cast<float>(i) * step) / len;
+                    const float t1 = (static_cast<float>(i) * step + dash) / len;
+                    ImVec2 a(sa.x + dx * t0, sa.y + dz * t0);
+                    ImVec2 b(sa.x + dx * t1, sa.y + dz * t1);
+                    draw->AddLine(a, b, IM_COL32(0, 200, 255, 120), 2.0f);
+                }
+            }
+        }
+    }
+
+    void KLS_AOE_GameDebugOverlay::DrawCommandPings()
+    {
+        if (!m_Input || m_Input->m_CommandPings.empty()) return;
+
+        glm::mat4 vp_mat;
+        ImVec2 vp_size;
+        if (!BuildProjection(vp_mat, vp_size)) return;
+
+        auto project = [&](const glm::vec3& p, ImVec2& out) -> bool
+            {
+                glm::vec4 clip = vp_mat * glm::vec4(p, 1.0f);
+                if (clip.w <= 0.0f) return false;
+                glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                out = ImVec2((ndc.x * 0.5f + 0.5f) * vp_size.x,
+                    (1.0f - (ndc.y * 0.5f + 0.5f)) * vp_size.y);
+                return true;
+            };
+
+        ImDrawList* draw = ImGui::GetForegroundDrawList();
+
+        constexpr int kSegments = 24;
+        constexpr float kStartRadius = 0.5f;
+        constexpr float kEndRadius = 3.0f;
+
+        for (const auto& ping : m_Input->m_CommandPings)
+        {
+            const float t = (ping.m_Duration > 0.0f) ? (ping.m_Age / ping.m_Duration) : 1.0f;
+            const float radius = kStartRadius + (kEndRadius - kStartRadius) * t;
+            const float alpha = (1.0f - t);
+
+            const ImU32 rgb = ping.m_Color & 0x00FFFFFFu;
+            const ImU32 color = rgb | (static_cast<ImU32>(alpha * 255.0f) << 24);
+
+            const float cx = static_cast<float>(ping.m_Pos.m_x) / KLS::COORD_SCALE;
+            const float cz = static_cast<float>(ping.m_Pos.m_z) / KLS::COORD_SCALE;
+
+            ImVec2 pts[kSegments];
+            bool ok = true;
+            for (int i = 0; i < kSegments; ++i)
+            {
+                const float angle = (static_cast<float>(i) / kSegments) * 6.2831853f;
+                const float wx = cx + std::cos(angle) * radius;
+                const float wz = cz + std::sin(angle) * radius;
+                const float wy = SampleTerrainHeight(wx, wz);
+                if (!project(glm::vec3(wx, wy, wz), pts[i])) { ok = false; break; }
+            }
+            if (!ok) continue;
+
+            draw->AddPolyline(pts, kSegments, color, ImDrawFlags_Closed, 2.5f);
+        }
+    }
+
 }

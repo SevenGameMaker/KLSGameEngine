@@ -120,7 +120,8 @@ namespace KLS
                 m_CameraEntity,
                 &m_Input,
                 &m_BuildingPlacement,
-                &m_SelectedUnits);
+                &m_SelectedUnits,
+                &m_PatrolPlacement);        
 
             return KLS_SUCCESS;
         }
@@ -228,6 +229,13 @@ namespace KLS
                 m_TimeAccumulator -= TICK_RATE;
             }
 
+            // Advance command pings (visual; frame-dt is fine).
+            for (auto& ping : m_Input.m_CommandPings) ping.m_Age += static_cast<float>(context.m_DeltaSeconds);
+            m_Input.m_CommandPings.erase(
+                std::remove_if(m_Input.m_CommandPings.begin(), m_Input.m_CommandPings.end(),
+                    [](const KLS_AOE_CommandPing& p) { return p.m_Age >= p.m_Duration; }),
+                m_Input.m_CommandPings.end());
+
             return true;
         }
 
@@ -303,6 +311,14 @@ namespace KLS
                 uint32_t unitDefId = m_Db->HashString(cmd.m_TargetUnitName);
                 //for (int x =0; x<10; x++)
                     m_CmdSys->QueueTrainCommand(m_SelectedUnits, unitDefId);
+            }
+            else if (cmd.m_Type == KLS::core::KLS_CommandType::Patrol)
+            {
+                m_PatrolPlacement.m_IsActive = true;
+                m_PatrolPlacement.m_HasA = false;
+                m_PatrolPlacement.m_A = {};
+                m_PatrolPlacement.m_HasPreview = false;
+                KLS_INFO("Entering Patrol Mode");
             }
         }
     }

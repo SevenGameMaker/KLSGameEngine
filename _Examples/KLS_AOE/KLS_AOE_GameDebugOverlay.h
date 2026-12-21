@@ -35,7 +35,8 @@ namespace KLS::core
             KLS_Entity cameraEntity,
             const KLS_AOE_InputState* input,
             const KLS_AOE_BuildingPlacementState* placement,
-            const std::vector<KLS_Entity>* selectedUnits);
+            const std::vector<KLS_Entity>* selectedUnits,
+            const KLS_AOE_PatrolPlacementState* patrolPlacement);
 
         // Draw every enabled overlay (call once per frame from ImGuiPreFrame).
         void Draw();
@@ -52,16 +53,20 @@ namespace KLS::core
         bool m_ShowOccupancyGrid = true;
         bool m_ShowHoveredCell = true;
         bool m_ShowSelectionRect = true;
+        bool m_ShowPatrolRoute = true;
 
     private:
-        void showAll() { m_HideAll = false; m_ShowAll = true; m_ShowEntityBounds = true; m_ShowGhost = true; m_ShowRally = true; m_ShowOccupancyGrid = true; m_ShowHoveredCell = true; m_ShowSelectionRect = true; }
-        void hideAll() { m_ShowAll = false; m_HideAll = true; m_ShowEntityBounds = false; m_ShowGhost = false; m_ShowRally = false; m_ShowOccupancyGrid = false; m_ShowHoveredCell = false; m_ShowSelectionRect = false; }
+        void showAll() { m_HideAll = false; m_ShowAll = true; m_ShowEntityBounds = true; m_ShowGhost = true; m_ShowRally = true; m_ShowOccupancyGrid = true; m_ShowHoveredCell = true; m_ShowSelectionRect = true; m_ShowPatrolRoute = true; }
+        void hideAll() { m_ShowAll = false; m_HideAll = true; m_ShowEntityBounds = false; m_ShowGhost = false; m_ShowRally = false; m_ShowOccupancyGrid = false; m_ShowHoveredCell = false; m_ShowSelectionRect = false; m_ShowPatrolRoute = false; }
         void DrawEntityBounds();
         void DrawGhost();
         void DrawRally();
         void DrawOccupancyGrid();
         void DrawHoveredCell();
         void DrawSelectionRect();
+        void DrawPatrolRoute();
+        void DrawPatrolPlacementPreview();
+        void DrawCommandPings();
 
         // Shared camera view-projection for the overlays. Returns false if the
         // camera transform/component is unavailable.
@@ -87,6 +92,6 @@ namespace KLS::core
         const KLS_AOE_InputState* m_Input = nullptr;
         const KLS_AOE_BuildingPlacementState* m_Placement = nullptr;
         const std::vector<KLS_Entity>* m_SelectedUnits = nullptr;
-
+        const KLS_AOE_PatrolPlacementState* m_PatrolPlacement = nullptr;
     };
 }

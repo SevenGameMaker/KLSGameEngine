@@ -107,10 +107,13 @@ namespace KLS
         {
             if (ImGui::GetIO().WantCaptureMouse) return KLS_Level::onLMouseReleased(e);
 
+            if (ImGui::GetIO().WantCaptureMouse) return KLS_Level::onLMouseReleased(e);
+
             m_Input.m_IsDraggingBox = false;
             m_Input.m_DragCurrent = glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y));
 
             if (m_BuildingPlacement.m_IsActive) { return HandleBuildingPlacementClick(); }
+            if (m_PatrolPlacement.m_IsActive) { return HandlePatrolPlacementClick(); }
 
             auto* world = getECSWorld();
             KLSC_Transform camTransform;
@@ -135,7 +138,19 @@ namespace KLS
         bool Level_Game::onRMousePressed(const KLS_Event& e)
         {
             if (ImGui::GetIO().WantCaptureMouse) return false;
+
+            if (m_PatrolPlacement.m_IsActive)
+            {
+                m_PatrolPlacement.m_IsActive = false;
+                m_PatrolPlacement.m_HasA = false;
+                m_PatrolPlacement.m_HasPreview = false;
+                KLS_INFO("Patrol placement cancelled.");
+                return true;
+            }
+
             if (m_SelectedUnits.empty()) return false;
+
+            const bool append = KLS_EventHandler::IsKeyPressed(KLS_KEYCODE::KEY_LEFT_SHIFT) || KLS_EventHandler::IsKeyPressed(KLS_KEYCODE::KEY_RIGHT_SHIFT);
 
             auto* world = getECSWorld();
             KLSC_Transform camTransform;
@@ -198,10 +213,13 @@ namespace KLS
                         return true;
                     }
 
-                    // --- Otherwise: gather if a resource node was clicked, else move ---
-                    if (HandleResourceClick(hit_pos)) return true;
+                    if (HandleBuildingClick(hit_pos, append)) return true;
 
-                    m_CmdSys->QueueMoveCommand(m_SelectedUnits, hit_pos);
+                    // --- Otherwise: gather if a resource node was clicked, else move ---
+                    if (HandleResourceClick(hit_pos, append)) return true;
+
+                    m_CmdSys->QueueMoveCommand(m_SelectedUnits, hit_pos, append);
+                    SpawnCommandPing(hit_pos, IM_COL32(0, 255, 0, 255));   // green — move
                     return true;
                 }
             }
@@ -290,6 +308,32 @@ namespace KLS
             if (m_Input.m_IsDraggingView)
             {
                 m_Input.m_ViewDragCurrent = glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y));
+            }
+
+            if (m_PatrolPlacement.m_IsActive)
+            {
+                auto* world = getECSWorld();
+                KLSC_Transform camTransform;
+                KLSC_Camera camComp;
+                if (world && world->getComponent(m_CameraEntity, camTransform) && world->getComponent(m_CameraEntity, camComp))
+                {
+                    ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+                    glm::vec4 viewport_rect(0.0f, 0.0f, mainViewport->Size.x, mainViewport->Size.y);
+
+                    KLS::KLS_WorldPos hit_pos;
+                    if (KLS::core::KLS_ECSInteraction::ScreenToTerrain(
+                        glm::vec2(static_cast<float>(e.Mouse.X), static_cast<float>(e.Mouse.Y)),
+                        viewport_rect, camTransform, camComp, m_TerrainMgr, hit_pos))
+                    {
+                        m_PatrolPlacement.m_PreviewPos = hit_pos;
+                        m_PatrolPlacement.m_HasPreview = true;
+                    }
+                    else
+                    {
+                        m_PatrolPlacement.m_HasPreview = false;
+                    }
+                }
+                return true;   // patrol preview replaces the hovered-cell tracking while placing
             }
 
             if (m_BuildingPlacement.m_IsActive)
@@ -409,6 +453,7 @@ namespace KLS
 
         bool Level_Game::HandleBuildingPlacementClick()
         {
+            const bool append = KLS_EventHandler::IsKeyPressed(KLS_KEYCODE::KEY_LEFT_SHIFT) || KLS_EventHandler::IsKeyPressed(KLS_KEYCODE::KEY_RIGHT_SHIFT);
             if (m_BuildingPlacement.m_GhostEntity.isValid() && m_BuildingPlacement.m_GhostValidity > 0.5f)
             {
                 KLSC_Transform ghostT;
@@ -417,12 +462,20 @@ namespace KLS
                     KLS_INFO("Ghost at ({}, {}) m — placing", ghostT.m_Translation[0], ghostT.m_Translation[2]);
                     float x = ghostT.m_Translation[0];
                     float z = ghostT.m_Translation[2];
-                    KLS_INFO("Placing {0} at {1}, {2}", m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId)->m_Name, x, z);
 
                     const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
                     if (bdef)
                     {
-                        placeBuilding(bdef->m_Name, x, z);
+                        KLS_INFO("Placing {0} at {1}, {2}", bdef->m_Name, x, z);
+                        KLS_Entity building = placeBuilding(bdef->m_Name, x, z);
+                        if (building.isValid())
+                        {
+                            m_CmdSys->QueueBuildCommand(m_SelectedUnits, building, append);
+                            KLS::KLS_WorldPos placePos(
+                                static_cast<int64_t>(x * KLS::COORD_SCALE), 0,
+                                static_cast<int64_t>(z * KLS::COORD_SCALE));
+                            SpawnCommandPing(placePos, IM_COL32(80, 160, 255, 255));   // blue — place
+                        }
                     }
                 }
             }
@@ -511,7 +564,7 @@ namespace KLS
             return true;
         }
 
-        bool Level_Game::HandleResourceClick(KLS::KLS_WorldPos hitPos)
+        bool Level_Game::HandleResourceClick(KLS::KLS_WorldPos hitPos, bool append)
         {
             auto* world = getECSWorld();
             KLS_Entity resource = {};
@@ -533,11 +586,99 @@ namespace KLS
             if (resource.isValid())
             {
                 KLS_INFO("Gathering resource.");
-                m_CmdSys->QueueGatherCommand(m_SelectedUnits, resource);
+                m_CmdSys->QueueGatherCommand(m_SelectedUnits, resource, append);
+                SpawnCommandPing(hitPos, IM_COL32(255, 220, 0, 255));   // yellow — gather
                 return true;
             }
             return false;
         }
 
+        bool Level_Game::HandleBuildingClick(KLS::KLS_WorldPos hitPos, bool append)
+        {
+            auto* world = getECSWorld();
+            KLS_Entity building = {};
+            float closest_dist = 6.0f;
+
+            world->forEach<KLSC_Transform, KLSC_Building>(
+                [&](KLS_Entity entity, KLSC_Transform& t, KLSC_Building&)
+                {
+                    float dx = (static_cast<float>(hitPos.m_x) / KLS::COORD_SCALE) - t.m_Translation[0];
+                    float dz = (static_cast<float>(hitPos.m_z) / KLS::COORD_SCALE) - t.m_Translation[2];
+                    float dist_sq = dx * dx + dz * dz;
+                    if (dist_sq < closest_dist * closest_dist)
+                    {
+                        closest_dist = std::sqrt(dist_sq);
+                        building = entity;
+                    }
+                });
+
+            if (!building.isValid()) return false;
+
+            KLSC_Building b;
+            if (!world->getComponent(building, b)) return false;
+            if (b.m_BuildState == KLS_BuildingState::Constructed) return false;   // fully built — no build order
+
+            // Only units that can build (workers) get the order.
+            std::vector<KLS_Entity> builders;
+            for (KLS_Entity e : m_SelectedUnits)
+            {
+                KLSC_Gatherer g;
+                if (world->getComponent(e, g)) builders.push_back(e);
+            }
+            if (builders.empty()) return false;
+
+            KLS_INFO("Build order: {} worker(s) -> building", builders.size());
+            m_CmdSys->QueueBuildCommand(builders, building, append);
+            SpawnCommandPing(hitPos, IM_COL32(80, 160, 255, 255));   // blue — build
+            return true;
+        }
+
+        bool Level_Game::HandlePatrolPlacementClick()
+        {
+            auto* world = getECSWorld();
+            KLSC_Transform camTransform;
+            KLSC_Camera camComp;
+            if (!world || !world->getComponent(m_CameraEntity, camTransform) || !world->getComponent(m_CameraEntity, camComp)) return false;
+
+            ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+            glm::vec4 viewport_rect(0.0f, 0.0f, mainViewport->Size.x, mainViewport->Size.y);
+
+            KLS::KLS_WorldPos hit_pos;
+            if (!KLS::core::KLS_ECSInteraction::ScreenToTerrain(
+                m_Input.m_DragCurrent, viewport_rect, camTransform, camComp, m_TerrainMgr, hit_pos))
+            {
+                return true;   // clicked off the terrain — ignore, stay in patrol mode
+            }
+
+            if (!m_PatrolPlacement.m_HasA)
+            {
+                m_PatrolPlacement.m_A = hit_pos;
+                m_PatrolPlacement.m_HasA = true;
+                SpawnCommandPing(hit_pos, IM_COL32(0, 200, 255, 255));   // cyan — patrol waypoint
+                KLS_INFO("Patrol waypoint A at ({}, {}) m",
+                    static_cast<float>(hit_pos.m_x) / KLS::COORD_SCALE,
+                    static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE);
+            }
+            else
+            {
+                // Second click — issue the Patrol order.
+                const KLS::KLS_WorldPos point_a = m_PatrolPlacement.m_A;
+                const KLS::KLS_WorldPos point_b = hit_pos;
+                SpawnCommandPing(hit_pos, IM_COL32(0, 200, 255, 255));
+
+                const bool append = KLS_EventHandler::IsKeyPressed(KLS_KEYCODE::KEY_LEFT_SHIFT)
+                    || KLS_EventHandler::IsKeyPressed(KLS_KEYCODE::KEY_RIGHT_SHIFT);
+                m_CmdSys->QueuePatrolCommand(m_SelectedUnits, point_a, point_b, append);
+
+                KLS_INFO("Patrol order: A=({}, {}) B=({}, {}) m",
+                    static_cast<float>(point_a.m_x) / KLS::COORD_SCALE, static_cast<float>(point_a.m_z) / KLS::COORD_SCALE,
+                    static_cast<float>(point_b.m_x) / KLS::COORD_SCALE, static_cast<float>(point_b.m_z) / KLS::COORD_SCALE);
+
+                m_PatrolPlacement.m_IsActive = false;
+                m_PatrolPlacement.m_HasA = false;
+                m_PatrolPlacement.m_HasPreview = false;
+            }
+            return true;
+        }
     }
 }

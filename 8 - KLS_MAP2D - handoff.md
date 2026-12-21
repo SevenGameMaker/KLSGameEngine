@@ -1,5 +1,18 @@
 KLS_AOE — Construction, Command Queue, Resource Retarget: Final Handoff
 
+// my note : 
+we need trees to be able to be only 1 grid cell for occupancy.
+currently it uses an int for sizex and sizez. so either we need to not make it an int, or dont duplicate the size. of course then others will need to be made bigger to look / work right.
+KLS_ResourceDef tree;
+        tree.m_ResourceType = KLS_ResourceType::Wood;
+        tree.m_MaxAmount = 200;
+        tree.m_MeshPath = "Meshes/hut7.obj";
+        tree.m_ModelScale = 0.1f;
+        tree.m_SizeX = 1;
+        tree.m_SizeZ = 1;
+        m_Registry.Register<KLS_ResourceDef>("Tree", tree);
+
+
 All open questions resolved. This is the design to implement tomorrow.
 Decisions locked in this round
 #	Question	Decision

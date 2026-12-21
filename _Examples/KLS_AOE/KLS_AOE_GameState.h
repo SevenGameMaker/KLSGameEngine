@@ -6,6 +6,7 @@
 #include <KLS_Core/KLS_ECS/_Include/KLS_ECS.h>
 #include <KLS_Core/_Include/KLS_AssetId.h>
 #include <KLS_Core/KLS_ImGui/_Include/KLS_ImGui.h>
+#include <KLS_Core/KLS_Map2D/_Include/KLS_WorldTypes.h>
 
 #include <cstdint>
 #include <string>
@@ -32,6 +33,15 @@ namespace KLS::core
         std::unordered_map<KLS::core::KLS_AssetId, ImTextureID> m_IconTextureTokens;
     };
 
+    // Short-lived "command ping" — a ring on the terrain at a click position, expands + fades.
+    struct KLS_AOE_CommandPing
+    {
+        KLS::KLS_WorldPos m_Pos = {};
+        float m_Age = 0.0f;
+        float m_Duration = 0.5f;
+        ImU32 m_Color = IM_COL32(0, 255, 0, 255);
+    };
+
     struct KLS_AOE_InputState
     {
         bool m_IsDraggingBox = false;
@@ -44,6 +54,8 @@ namespace KLS::core
         bool m_HasHoveredCell = false;
         int32_t m_HoveredCellX = 0;
         int32_t m_HoveredCellZ = 0;
+
+        std::vector<KLS_AOE_CommandPing> m_CommandPings;
     };
 
     struct KLS_AOE_BuildingPlacementState
@@ -53,4 +65,16 @@ namespace KLS::core
         KLS::core::KLS_Entity m_GhostEntity = {};
         float m_GhostValidity = 0.0f;
     };
+
+    struct KLS_AOE_PatrolPlacementState
+    {
+        bool m_IsActive = false;
+        bool m_HasA = false;
+        KLS::KLS_WorldPos m_A = {};
+        KLS::KLS_WorldPos m_PreviewPos = {};   // cursor's terrain hit while placing (for the A→cursor line)
+        bool m_HasPreview = false;
+    };
+
+    
+
 }
