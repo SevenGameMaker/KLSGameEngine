@@ -10,6 +10,8 @@
 #include "KLS_AOE_ECS.h"
 #include "KLS_AOE_GameDatabase.h"
 #include <functional>
+#include <variant>
+#include <vector>
 
 namespace KLS::core
 {
@@ -20,16 +22,62 @@ namespace KLS::core
         int32_t m_Food = 0;
     };
 
-    struct KLS_Command
+    // ---------------------------------------------------------------------
+    // Issued command payloads. One struct per command type — each carries
+    // only its own data. KLS_Command is a variant of these.
+    // ---------------------------------------------------------------------
+
+    struct KLS_CmdMove
     {
-        enum class Type { Move, Stop, Gather, Train, Build, Patrol } m_Type;
         std::vector<KLS_Entity> m_Entities;
-        KLS::KLS_WorldPos m_TargetPos;      // Move / Patrol A
-        KLS::KLS_WorldPos m_TargetPos2;     // Patrol B
-        KLS_Entity m_TargetResourceEntity;
+        KLS::KLS_WorldPos m_TargetPos;
+        bool m_Append = false;
+    };
+
+    struct KLS_CmdStop
+    {
+        std::vector<KLS_Entity> m_Entities;
+    };
+
+    struct KLS_CmdGather
+    {
+        std::vector<KLS_Entity> m_Entities;
+        KLS_Entity m_TargetResourceEntity = {};
+        bool m_Append = false;
+    };
+
+    struct KLS_CmdTrain
+    {
+        std::vector<KLS_Entity> m_Entities;
         uint32_t m_TrainUnitDefId = 0;
+    };
+
+    struct KLS_CmdBuild
+    {
+        std::vector<KLS_Entity> m_Entities;
         KLS_Entity m_TargetBuildingEntity = {};
         bool m_Append = false;
+    };
+
+    struct KLS_CmdPatrol
+    {
+        std::vector<KLS_Entity> m_Entities;
+        KLS::KLS_WorldPos m_PointA;
+        KLS::KLS_WorldPos m_PointB;
+        bool m_Append = false;
+    };
+
+    using KLS_CommandPayload = std::variant<
+        KLS_CmdMove,
+        KLS_CmdStop,
+        KLS_CmdGather,
+        KLS_CmdTrain,
+        KLS_CmdBuild,
+        KLS_CmdPatrol>;
+
+    struct KLS_Command
+    {
+        KLS_CommandPayload m_Payload;
     };
 
     class KLS_CommandSystem
@@ -55,7 +103,10 @@ namespace KLS::core
         void QueueStopCommand(const std::vector<KLS_Entity>& entities);
         void QueueTrainCommand(const std::vector<KLS_Entity>& entities, uint32_t unitDefId);
         void QueueBuildCommand(const std::vector<KLS_Entity>& entities, KLS_Entity building_entity, bool append = false);
-        void QueuePatrolCommand(const std::vector<KLS_Entity>& entities, const KLS::KLS_WorldPos& point_a, const KLS::KLS_WorldPos& point_b, bool append = false);
+        void QueuePatrolCommand(const std::vector<KLS_Entity>& entities,
+            const KLS::KLS_WorldPos& point_a,
+            const KLS::KLS_WorldPos& point_b,
+            bool append = false);
 
         void Tick(float delta_time);
 
@@ -69,7 +120,6 @@ namespace KLS::core
         // damage system) call this; nobody writes the building's m_Scale directly.
         static void WriteBuildingVisualScale(KLSC_Building& b, KLSC_Transform& t, const KLS_BuildingDef& bdef);
 
-
     private:
         KLS_ECSWorld* m_World = nullptr;
         KLS::KLS_NavigationManager* m_NavMgr = nullptr;
@@ -82,6 +132,15 @@ namespace KLS::core
         std::vector<KLS_Command> m_CommandQueue;
 
         void ProcessCommands();
+
+        // Per-payload command handlers — dispatched by std::visit in ProcessCommands.
+        void HandleCommand(const KLS_CmdMove& cmd);
+        void HandleCommand(const KLS_CmdStop& cmd);
+        void HandleCommand(const KLS_CmdGather& cmd);
+        void HandleCommand(const KLS_CmdTrain& cmd);
+        void HandleCommand(const KLS_CmdBuild& cmd);
+        void HandleCommand(const KLS_CmdPatrol& cmd);
+
         void UpdateMovement(float delta_time);
         void UpdateGathering(float delta_time);
         void UpdateProduction(float delta_time);
@@ -92,10 +151,9 @@ namespace KLS::core
         void UpdateBuilding(float delta_time);
 
         // Approach cell + FindPath setup for a gather target; sets the command's
-        // GoingToResource state. Returns false if no path. Used by the Gather command,
-        // the Depositing -> GoingToResource leg, the debug deposit branch, and the
-        // node-depleted retarget.
-        bool StartGoingToResource(KLSC_UnitCommand& cmd, const KLSC_Unit& unit, const KLSC_Transform& transform, KLS_Entity resourceEntity);
+        // GoingToResource state. Returns false if no path.
+        bool StartGoingToResource(KLSC_UnitCommand& cmd, const KLSC_Unit& unit,
+            const KLSC_Transform& transform, KLS_Entity resourceEntity);
 
         void AdvanceCommandQueues();
 
@@ -103,11 +161,11 @@ namespace KLS::core
         // AdvanceCommandQueues (pop). Each dispatches to the corresponding Start*.
         void StartOrder(KLS_Entity entity, KLS_UnitOrder& order);
 
-        // Per-order-type starters. Move / Build get the unit's slot / approach; Gather
-        // uses StartGoingToResource (already exists).
-        bool StartMove(KLSC_UnitCommand& cmd, const KLSC_Unit& unit, const KLSC_Transform& transform, const KLS::KLS_WorldPos& destination);
-        bool StartBuildOrder(KLSC_UnitCommand& cmd, const KLSC_Unit& unit, const KLSC_Transform& transform, KLS_Entity buildingEntity);
-        bool StartPatrol(KLSC_UnitCommand& cmd, const KLSC_Unit& unit, const KLSC_Transform& transform, const KLS::KLS_WorldPos& point_a, const KLS::KLS_WorldPos& point_b);
-        void UpdatePatrol(float delta_time);
+        bool StartMove(KLSC_UnitCommand& cmd, const KLSC_Unit& unit, const KLSC_Transform& transform,
+            const KLS::KLS_WorldPos& destination);
+        bool StartBuildOrder(KLSC_UnitCommand& cmd, const KLSC_Unit& unit, const KLSC_Transform& transform,
+            KLS_Entity buildingEntity);
+        bool StartPatrol(KLSC_UnitCommand& cmd, const KLSC_Unit& unit, const KLSC_Transform& transform,
+            const KLS::KLS_WorldPos& point_a, const KLS::KLS_WorldPos& point_b);
     };
 }

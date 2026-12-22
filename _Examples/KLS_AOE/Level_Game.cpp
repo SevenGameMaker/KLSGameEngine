@@ -150,21 +150,38 @@ namespace KLS
 
         void Level_Game::unload()
         {
+            auto* world = getECSWorld();
+            auto* assetMgr = getApplication() ? getApplication()->getAssetManager() : nullptr;
+
+            // Unregister the runtime terrain mesh assets (per-tile, created in load()).
+            // They're session-only runtime assets; the entity's KLSC_Mesh::m_MeshAsset holds
+            // the id. Do this before clearing the map / destroying the entities.
+            if (world && assetMgr)
+            {
+                for (const auto& [coord, e] : m_TerrainVisualEntities)
+                {
+                    if (!e.isValid()) continue;
+                    KLSC_Mesh mesh;
+                    if (world->getComponent(e, mesh) && mesh.m_MeshAsset.isValid())
+                        assetMgr->unregisterRuntimeAsset(mesh.m_MeshAsset);
+                }
+            }
             m_TerrainVisualEntities.clear();
 
+            // Unregister the ImGui texture tokens for the command icons. (The derived asset
+            // records themselves are app-lifetime — created once at DB init in
+            // ResolveCommandIcons — so nothing to release there.)
             if (auto* imgui = getApplication() ? getApplication()->getImGui() : nullptr)
             {
                 for (auto& [assetId, token] : m_GuiResources.m_IconTextureTokens)
-                {
                     imgui->unregisterTextureResource(token);
-                }
             }
             m_GuiResources.m_IconTextureTokens.clear();
 
-            // Destroy every entity we spawned/tracked. Do NOT destroy the camera or other base-level entities.
-            if (getECSWorld())
+            // Destroy every entity we spawned/tracked. Do NOT destroy the camera or other
+            // base-level entities.
+            if (world)
             {
-                auto* world = getECSWorld();
                 for (const auto& e : m_OwnedEntities)
                 {
                     if (!e.isValid()) continue;
@@ -175,15 +192,11 @@ namespace KLS
                     {
                         KLSC_Building b;
                         if (world->getComponent(e, b) && b.m_OccupancyReservation != 0)
-                        {
                             m_OccupancyMgr->Release(b.m_OccupancyReservation);
-                        }
 
                         KLSC_ResourceNode r;
                         if (world->getComponent(e, r) && r.m_OccupancyReservation != 0)
-                        {
                             m_OccupancyMgr->Release(r.m_OccupancyReservation);
-                        }
                     }
 
                     world->destroyEntity(e);
@@ -193,17 +206,36 @@ namespace KLS
             m_SelectedUnits.clear();
 
             // Ghost is also owned, but tracked via a different path (spawned mid-move).
-            if (m_BuildingPlacement.m_GhostEntity.isValid() && getECSWorld())
+            if (m_BuildingPlacement.m_GhostEntity.isValid() && world)
             {
-                getECSWorld()->destroyEntity(m_BuildingPlacement.m_GhostEntity);
+                world->destroyEntity(m_BuildingPlacement.m_GhostEntity);
                 m_BuildingPlacement.m_GhostEntity = {};
             }
+
+            // Reset per-level interaction state — nothing should carry across a level switch.
+            m_BuildingPlacement.m_IsActive = false;
+            m_BuildingPlacement.m_BuildingDefId = 0;
+            m_BuildingPlacement.m_GhostValidity = 0.0f;
+
+            m_PatrolPlacement.m_IsActive = false;
+            m_PatrolPlacement.m_HasA = false;
+            m_PatrolPlacement.m_A = {};
+            m_PatrolPlacement.m_HasPreview = false;
+
+            m_Input.m_IsDraggingBox = false;
+            m_Input.m_IsDraggingView = false;
+            m_Input.m_HasHoveredCell = false;
+            m_Input.m_CommandPings.clear();
+
+            m_TimeAccumulator = 0.0f;
 
             KLS_Level::unload();
         }
 
         bool Level_Game::cleanup()
         {
+            // The HUD and debug overlay hold raw pointers to the managers we delete below —
+            // release them first.
             m_Hud.reset();
             m_DebugOverlay.reset();
 
