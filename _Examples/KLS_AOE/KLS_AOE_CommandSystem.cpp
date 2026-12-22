@@ -17,14 +17,14 @@ namespace KLS::core
         KLS::KLS_NavigationManager* nav_mgr,
         KLS::KLS_TerrainManager* terrain_mgr,
         KLS_GameDatabase* db,
-        KLS_PlayerResources* resources,
-        std::function<KLS_Entity(const std::string&, float, float)> spawnUnitCallback)
+        KLS_AOE_PlayerManager* players,
+        std::function<KLS_Entity(const std::string&, float, float, uint8_t)> spawnUnitCallback)
     {
         m_World = world;
         m_NavMgr = nav_mgr;
         m_TerrainMgr = terrain_mgr;
         m_Db = db;
-        m_Resources = resources;
+        m_Players = players;
         m_SpawnUnitCallback = spawnUnitCallback;
     }
 
@@ -39,7 +39,7 @@ namespace KLS::core
     }
 
     // ---------------------------------------------------------------------
-    // Queue*Command — construct a payload and push it onto the issued queue.
+    // Queue*Command
     // ---------------------------------------------------------------------
 
     void KLS_CommandSystem::QueueMoveCommand(const std::vector<KLS_Entity>& entities, const KLS::KLS_WorldPos& target_pos, bool append)
@@ -97,11 +97,6 @@ namespace KLS::core
         UpdateProduction(delta_time);
     }
 
-    // ---------------------------------------------------------------------
-    // Issued-command dispatch — std::visit over the variant → per-payload
-    // handler.
-    // ---------------------------------------------------------------------
-
     void KLS_CommandSystem::ProcessCommands()
     {
         for (const auto& cmd : m_CommandQueue)
@@ -112,7 +107,7 @@ namespace KLS::core
     }
 
     // ---------------------------------------------------------------------
-    // Per-payload handlers.
+    // Per-payload handlers
     // ---------------------------------------------------------------------
 
     void KLS_CommandSystem::HandleCommand(const KLS_CmdMove& cmd)
@@ -166,7 +161,6 @@ namespace KLS::core
     {
         for (KLS_Entity entity : cmd.m_Entities)
         {
-            // Stop always replaces: clear the queue, abort current (drop carried), Idle.
             KLSC_UnitCommandQueue queue;
             if (m_World->getComponent(entity, queue))
             {
@@ -228,28 +222,43 @@ namespace KLS::core
 
     void KLS_CommandSystem::HandleCommand(const KLS_CmdTrain& cmd)
     {
-        // Train stays a building-production queue operation — no unit order.
         for (KLS_Entity entity : cmd.m_Entities)
         {
             KLSC_ProductionQueue pq;
             KLSC_Building building;
-            if (m_World->getComponent(entity, pq) && m_World->getComponent(entity, building))
-            {
-                if (building.m_BuildState != KLS_BuildingState::Constructed)
-                {
-                    KLS_WARN("Train command: building is not constructed yet.");
-                    continue;
-                }
+            if (!m_World->getComponent(entity, pq) || !m_World->getComponent(entity, building))
+                continue;
 
-                if (pq.m_QueuedCount < KLSC_ProductionQueue::MAX_QUEUED)
-                {
-                    pq.m_UnitDefIds[pq.m_QueuedCount++] = cmd.m_TrainUnitDefId;
-                    m_World->setComponent(entity, pq);
-                }
-                else
-                {
-                    KLS_WARN("Production queue full.");
-                }
+            if (building.m_BuildState != KLS_BuildingState::Constructed)
+            {
+                KLS_WARN("Train command: building is not constructed yet.");
+                continue;
+            }
+
+            const KLS_UnitDef* udef = m_Db ? m_Db->GetUnitDef(cmd.m_TrainUnitDefId) : nullptr;
+            if (!udef) continue;
+
+            // Charge the building owner for the unit.
+            uint8_t ownerId = 0;
+            {
+                KLSC_PlayerOwner owner;
+                if (m_World->getComponent(entity, owner)) ownerId = owner.m_PlayerId;
+            }
+            if (!m_Players || !m_Players->Spend(ownerId, udef->m_Cost))
+            {
+                KLS_WARN("Train command: player {} cannot afford '{}'", ownerId, udef->m_Name);
+                continue;
+            }
+
+            if (pq.m_QueuedCount < KLSC_ProductionQueue::MAX_QUEUED)
+            {
+                pq.m_UnitDefIds[pq.m_QueuedCount++] = cmd.m_TrainUnitDefId;
+                m_World->setComponent(entity, pq);
+            }
+            else
+            {
+                KLS_WARN("Production queue full.");
+                if (m_Players) m_Players->Refund(ownerId, udef->m_Cost);
             }
         }
     }
@@ -339,8 +348,7 @@ namespace KLS::core
     }
 
     // ---------------------------------------------------------------------
-    // Order starters — shared by ProcessCommands (replace) and
-    // AdvanceCommandQueues (pop).
+    // Order starters
     // ---------------------------------------------------------------------
 
     void KLS_CommandSystem::StartOrder(KLS_Entity entity, KLS_UnitOrder& order)
@@ -351,8 +359,6 @@ namespace KLS::core
         if (!m_World->getComponent(entity, unit) || !m_World->getComponent(entity, transform))
             return;
 
-        // Reset the current command so the new order starts clean (drop carried, clear
-        // gather/build/path state).
         cmd = KLSC_UnitCommand{};
         cmd.m_State = KLS_UnitState::Idle;
 
@@ -436,7 +442,7 @@ namespace KLS::core
             !m_World->getComponent(buildingEntity, building))
             return false;
 
-        const KLS::core::KLS_BuildingDef* bdef = m_Db ? m_Db->GetBuildingDef(building.m_DefId) : nullptr;
+        const KLS_BuildingDef* bdef = m_Db ? m_Db->GetBuildingDef(building.m_DefId) : nullptr;
         if (!bdef) return false;
 
         const float half_x_m = bdef->m_SizeX * 0.5f;
@@ -493,7 +499,6 @@ namespace KLS::core
     {
         if (!m_World || !m_NavMgr) return false;
 
-        // Start heading to A (the first click), then B, then A, ...
         if (!StartMove(cmd, unit, transform, point_a))
             return false;
 
@@ -505,7 +510,7 @@ namespace KLS::core
     }
 
     // ---------------------------------------------------------------------
-    // Per-tick state machines.
+    // State machines
     // ---------------------------------------------------------------------
 
     void KLS_CommandSystem::UpdateMovement(float delta_time)
@@ -525,7 +530,6 @@ namespace KLS::core
                     }
                     else if (cmd.m_State == KLS_UnitState::Patrolling)
                     {
-                        // Reached the current patrol endpoint — head to the other one.
                         const KLS::KLS_WorldPos next_point = cmd.m_PatrolHeadingToB ? cmd.m_PatrolPointA : cmd.m_PatrolPointB;
                         cmd.m_PatrolHeadingToB = !cmd.m_PatrolHeadingToB;
 
@@ -595,7 +599,6 @@ namespace KLS::core
                     return;
                 }
 
-                // Sync the carry marker: visible above the unit when carrying, hidden otherwise.
                 if (gatherer.m_CarryVisual.isValid())
                 {
                     KLSC_Transform mt;
@@ -628,14 +631,13 @@ namespace KLS::core
                         dist_to_res = std::sqrt(dx * dx + dz * dz);
                     }
 
-                    float arrive_radius = unit.m_Radius + 0.5f;
+                    float arrive_radius = unit.m_Radius + 1.5f;   // was + 0.5f — covers a one-cell approach margin
                     if (have_res)
                     {
                         KLSC_ResourceNode node;
                         if (m_World->getComponent(cmd.m_TargetResourceEntity, node))
                         {
-                            const KLS::core::KLS_ResourceDef* rdef =
-                                m_Db ? m_Db->GetResourceDef(node.m_DefId) : nullptr;
+                            const KLS_ResourceDef* rdef = m_Db ? m_Db->GetResourceDef(node.m_DefId) : nullptr;
                             if (rdef)
                             {
                                 const float half_x = rdef->m_SizeX * 0.5f;
@@ -661,7 +663,7 @@ namespace KLS::core
                     KLSC_ResourceNode node;
                     if (!cmd.m_TargetResourceEntity.isValid() ||
                         !m_World->getComponent(cmd.m_TargetResourceEntity, node) ||
-                        node.m_RemainingAmount <= 0.0f)
+                        (!node.m_Infinite && node.m_RemainingAmount <= 0.0f))
                     {
                         cmd.m_State = KLS_UnitState::Idle;
                         cmd.m_GatherPhase = KLS_GatherPhase::None;
@@ -675,9 +677,11 @@ namespace KLS::core
                 case KLS_GatherPhase::Harvesting:
                 {
                     KLSC_ResourceNode node;
-                    if (!m_World->getComponent(cmd.m_TargetResourceEntity, node) || node.m_RemainingAmount <= 0.0f)
+                    if (!m_World->getComponent(cmd.m_TargetResourceEntity, node) ||
+                        (!node.m_Infinite && node.m_RemainingAmount <= 0.0f))
                     {
-                        if (cmd.m_TargetResourceEntity.isValid())
+                        // Node gone/depleted — try retarget, else return with what we carry.
+                        if (cmd.m_TargetResourceEntity.isValid() && !node.m_Infinite)
                         {
                             KLSC_Transform resTransform;
                             KLS::KLS_WorldPos nodePos = {};
@@ -701,7 +705,6 @@ namespace KLS::core
 
                         if (cmd.m_CarriedAmount > 0.0f)
                         {
-                            KLS_INFO("Gather: node depleted, returning to drop-off with {}", cmd.m_CarriedAmount);
                             cmd.m_GatherPhase = KLS_GatherPhase::ReturningToDropOff;
                         }
                         else
@@ -715,32 +718,27 @@ namespace KLS::core
                     const float remaining_space = gatherer.m_CarryCapacity - cmd.m_CarriedAmount;
                     if (remaining_space <= 0.0f)
                     {
-                        KLS_INFO("Gather: carry full ({}), returning to drop-off", cmd.m_CarriedAmount);
                         cmd.m_GatherPhase = KLS_GatherPhase::ReturningToDropOff;
                         return;
                     }
 
                     const float want = gatherer.m_GatherRate * delta_time;
-                    const float take = std::min({ want, remaining_space, node.m_RemainingAmount });
+                    const float take = node.m_Infinite
+                        ? std::min(want, remaining_space)
+                        : std::min({ want, remaining_space, node.m_RemainingAmount });
 
                     if (take > 0.0f)
                     {
                         cmd.m_CarriedType = node.m_Type;
                         cmd.m_CarriedAmount += take;
-                        node.m_RemainingAmount -= take;
-                        m_World->setComponent(cmd.m_TargetResourceEntity, node);
-
-                        cmd.m_GatherTimer += delta_time;
-                        if (cmd.m_GatherTimer >= 1.0f)
+                        if (!node.m_Infinite)
                         {
-                            cmd.m_GatherTimer = 0.0f;
-                            KLS_INFO("Gather: carried={} nodeRemaining={}", cmd.m_CarriedAmount, node.m_RemainingAmount);
+                            node.m_RemainingAmount -= take;
+                            m_World->setComponent(cmd.m_TargetResourceEntity, node);
                         }
 
-                        if (node.m_RemainingAmount <= 0.0f)
+                        if (!node.m_Infinite && node.m_RemainingAmount <= 0.0f)
                         {
-                            KLS_INFO("Gather: node depleted");
-
                             KLSC_Transform resTransform;
                             KLS::KLS_WorldPos nodePos = {};
                             if (m_World->getComponent(cmd.m_TargetResourceEntity, resTransform))
@@ -759,14 +757,12 @@ namespace KLS::core
                             KLS_Entity next = KLS_WorldQuery::FindNearestResource(m_World, nodePos, nodeType, k_GatherRetargetRadius);
                             if (next.isValid())
                             {
-                                KLS_INFO("Gather: node depleted, retargeting to nearby node");
                                 if (StartGoingToResource(cmd, unit, transform, next))
                                     return;
                             }
 
                             if (cmd.m_CarriedAmount > 0.0f)
                             {
-                                KLS_INFO("Gather: node depleted, returning to drop-off with {}", cmd.m_CarriedAmount);
                                 cmd.m_GatherPhase = KLS_GatherPhase::ReturningToDropOff;
                                 return;
                             }
@@ -780,7 +776,6 @@ namespace KLS::core
                     if (cmd.m_CarriedAmount >= gatherer.m_CarryCapacity - 0.01f ||
                         !cmd.m_TargetResourceEntity.isValid())
                     {
-                        KLS_INFO("Gather: carry full or node gone ({}), returning to drop-off", cmd.m_CarriedAmount);
                         cmd.m_GatherPhase = KLS_GatherPhase::ReturningToDropOff;
                     }
                     break;
@@ -829,7 +824,7 @@ namespace KLS::core
                         static_cast<int64_t>(dropTransform.m_Translation[2] * KLS::COORD_SCALE)
                     );
 
-                    const KLS::core::KLS_BuildingDef* bdef = m_Db ? m_Db->GetBuildingDef(dropBuilding.m_DefId) : nullptr;
+                    const KLS_BuildingDef* bdef = m_Db ? m_Db->GetBuildingDef(dropBuilding.m_DefId) : nullptr;
                     const float drop_half_x_m = bdef ? (bdef->m_SizeX * 0.5f) : 2.0f;
                     const float drop_half_z_m = bdef ? (bdef->m_SizeZ * 0.5f) : 2.0f;
 
@@ -855,9 +850,7 @@ namespace KLS::core
                     }
 
                     if (!have_approach)
-                    {
                         approach = search_center;
-                    }
 
                     KLS::KLS_WorldPos start(
                         static_cast<int64_t>(transform.m_Translation[0] * KLS::COORD_SCALE), 0,
@@ -866,16 +859,10 @@ namespace KLS::core
                     std::vector<KLS::KLS_WorldPos> path;
                     if (m_NavMgr->FindPath(start, approach, unit.m_MoveProfile, path) != KLS::KLS_PathStatus::Success)
                     {
-                        KLS_WARN("ReturningToDropOff: path to drop-off approach failed");
                         cmd.m_State = KLS_UnitState::Idle;
                         cmd.m_GatherPhase = KLS_GatherPhase::None;
                         return;
                     }
-
-                    KLS_INFO("Returning to drop-off approach ({}, {}) m (carried {} x{})",
-                        static_cast<float>(approach.m_x) / KLS::COORD_SCALE,
-                        static_cast<float>(approach.m_z) / KLS::COORD_SCALE,
-                        static_cast<int>(cmd.m_CarriedType), cmd.m_CarriedAmount);
 
                     cmd.m_Destination = approach;
                     cmd.m_PathLength = static_cast<uint32_t>(std::min<size_t>(path.size(), MAX_PATH_WAYPOINTS));
@@ -888,18 +875,26 @@ namespace KLS::core
                 {
                     if (cmd.m_PathLength == 0 || cmd.m_CurrentPathIndex < cmd.m_PathLength) return;
 
-                    if (m_Resources)
+                    // Deposit into the unit owner's resources.
+                    uint8_t ownerId = 0;
+                    {
+                        KLSC_PlayerOwner owner;
+                        if (m_World->getComponent(entity, owner)) ownerId = owner.m_PlayerId;
+                    }
+                    KLS_AOE_PlayerState* player = m_Players ? m_Players->GetPlayer(ownerId) : nullptr;
+
+                    if (player)
                     {
                         const int32_t amount = static_cast<int32_t>(cmd.m_CarriedAmount + 0.5f);
                         switch (cmd.m_CarriedType)
                         {
-                        case KLS_ResourceType::Gold: m_Resources->m_Gold += amount; break;
-                        case KLS_ResourceType::Wood: m_Resources->m_Wood += amount; break;
-                        case KLS_ResourceType::Food: m_Resources->m_Food += amount; break;
+                        case KLS_ResourceType::Gold: player->m_Resources.m_Gold += amount; break;
+                        case KLS_ResourceType::Wood: player->m_Resources.m_Wood += amount; break;
+                        case KLS_ResourceType::Food: player->m_Resources.m_Food += amount; break;
                         default: break;
                         }
-                        KLS_INFO("Deposited {} → Gold={} Wood={} Food={}", amount,
-                            m_Resources->m_Gold, m_Resources->m_Wood, m_Resources->m_Food);
+                        KLS_INFO("Deposited {} → player {} Gold={} Wood={} Food={}", amount, ownerId,
+                            player->m_Resources.m_Gold, player->m_Resources.m_Wood, player->m_Resources.m_Food);
                     }
 
                     cmd.m_CarriedAmount = 0.0f;
@@ -909,7 +904,7 @@ namespace KLS::core
                     KLSC_ResourceNode node;
                     if (cmd.m_TargetResourceEntity.isValid() &&
                         m_World->getComponent(cmd.m_TargetResourceEntity, node) &&
-                        node.m_RemainingAmount > 0.0f)
+                        (node.m_Infinite || node.m_RemainingAmount > 0.0f))
                     {
                         if (StartGoingToResource(cmd, unit, transform, cmd.m_TargetResourceEntity))
                             return;
@@ -949,7 +944,7 @@ namespace KLS::core
                     return;
                 }
 
-                const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(building.m_DefId);
+                const KLS_BuildingDef* bdef = m_Db->GetBuildingDef(building.m_DefId);
                 if (!bdef)
                 {
                     cmd.m_State = KLS_UnitState::Idle;
@@ -958,8 +953,7 @@ namespace KLS::core
                 }
 
                 const bool path_done = (cmd.m_PathLength == 0) || (cmd.m_CurrentPathIndex >= cmd.m_PathLength);
-                if (!path_done)
-                    return;
+                if (!path_done) return;
 
                 const float half_x_m = bdef->m_SizeX * 0.5f;
                 const float half_z_m = bdef->m_SizeZ * 0.5f;
@@ -1063,7 +1057,7 @@ namespace KLS::core
                     pq.m_QueuedCount--;
                 }
 
-                const KLS::core::KLS_UnitDef* udef = m_Db->GetUnitDef(pq.m_CurrentUnitDefId);
+                const KLS_UnitDef* udef = m_Db->GetUnitDef(pq.m_CurrentUnitDefId);
                 if (!udef)
                 {
                     pq.m_CurrentUnitDefId = 0;
@@ -1074,7 +1068,7 @@ namespace KLS::core
                 pq.m_Progress += delta_time;
                 if (pq.m_Progress < udef->m_BuildTime) return;
 
-                const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDef(building.m_DefId);
+                const KLS_BuildingDef* bdef = m_Db->GetBuildingDef(building.m_DefId);
                 const float half_x_m = bdef ? (bdef->m_SizeX * 0.5f) : 2.0f;
                 const float half_z_m = bdef ? (bdef->m_SizeZ * 0.5f) : 2.0f;
 
@@ -1157,7 +1151,13 @@ namespace KLS::core
                     spawn_z = sides[preferred_side].m_z;
                 }
 
-                KLS_Entity spawned = m_SpawnUnitCallback(udef->m_Name, spawn_x, spawn_z);
+                uint8_t ownerId = 0;
+                {
+                    KLSC_PlayerOwner owner;
+                    if (m_World->getComponent(entity, owner)) ownerId = owner.m_PlayerId;
+                }
+
+                KLS_Entity spawned = m_SpawnUnitCallback(udef->m_Name, spawn_x, spawn_z, ownerId);
                 if (!spawned.isValid())
                 {
                     pq.m_CurrentUnitDefId = 0;
@@ -1194,7 +1194,8 @@ namespace KLS::core
                 if (pq.m_RallyResourceEntity.isValid())
                 {
                     KLSC_ResourceNode node;
-                    if (m_World->getComponent(pq.m_RallyResourceEntity, node) && node.m_RemainingAmount > 0.0f)
+                    if (m_World->getComponent(pq.m_RallyResourceEntity, node) &&
+                        (node.m_Infinite || node.m_RemainingAmount > 0.0f))
                     {
                         gather = true;
                         gatherResource = pq.m_RallyResourceEntity;

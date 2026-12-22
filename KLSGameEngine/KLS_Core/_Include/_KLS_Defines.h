@@ -40,7 +40,7 @@
 #define KLS_SUCCESS true
 #define KLS_FAILURE false
 #define KLS_DEFAULT_STRING "KLS_DEFAULT_STRING"
-#define KLS_CHECK(x,msg,result) if(!(x)) { KLS_ERROR(msg); return false; }
+#define KLS_CHECK(x,msg,result) if(!(x)) { KLS_ERROR(msg); return result; }
 
 #ifdef _DEBUG
 #define KLS_ACTIVE_LOG_LEVEL KLS_LOG_LEVEL_TRACE

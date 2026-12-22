@@ -166,6 +166,7 @@
     <ClCompile Include="KLS_AOE_GameDebugOverlay.cpp" />
     <ClCompile Include="KLS_AOE_GameHud.cpp" />
     <ClCompile Include="KLS_AOE_Interaction.cpp" />
+    <ClCompile Include="KLS_AOE_PlayerManager.cpp" />
     <ClCompile Include="KLS_AOE_WorldQuery.cpp" />
     <ClCompile Include="KLS_PerformanceTest.cpp" />
     <ClCompile Include="Level_Game.cpp" />
@@ -192,6 +193,7 @@
     <ClInclude Include="KLS_AOE_GameState.h" />
     <ClInclude Include="KLS_AOE_IDs.h" />
     <ClInclude Include="KLS_AOE_Interaction.h" />
+    <ClInclude Include="KLS_AOE_PlayerManager.h" />
     <ClInclude Include="KLS_AOE_Registry.h" />
     <ClInclude Include="KLS_AOE_WorldQuery.h" />
     <ClInclude Include="KLS_Level_Game_Types.h" />

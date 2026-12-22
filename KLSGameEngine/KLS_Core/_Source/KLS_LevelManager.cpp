@@ -33,12 +33,12 @@ namespace KLS
 
         bool KLS_LevelManager::frame(const KLS_SystemUpdateContext& context, std::string& error)
         {
-			applyPendingLevelChange();
-
-			if (m_ActiveLevel != nullptr)
-			{
-				return m_ActiveLevel->frame(context, error);
-			}
+            applyPendingLevelChange();
+            if (m_ActiveLevel != nullptr)
+            {
+                return KLS_SUCCESS;
+            }
+            return KLS_FAILURE;
 			return KLS_FAILURE;
 		}
 

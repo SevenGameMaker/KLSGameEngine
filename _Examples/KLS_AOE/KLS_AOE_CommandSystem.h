@@ -9,22 +9,16 @@
 #include <KLS_Core/KLS_Map2D/_Include/KLS_Occupancy.h>
 #include "KLS_AOE_ECS.h"
 #include "KLS_AOE_GameDatabase.h"
+#include "KLS_AOE_GameState.h"
+#include "KLS_AOE_PlayerManager.h"
 #include <functional>
 #include <variant>
 #include <vector>
 
 namespace KLS::core
 {
-    struct KLS_PlayerResources
-    {
-        int32_t m_Gold = 0;
-        int32_t m_Wood = 0;
-        int32_t m_Food = 0;
-    };
-
     // ---------------------------------------------------------------------
-    // Issued command payloads. One struct per command type — each carries
-    // only its own data. KLS_Command is a variant of these.
+    // Issued command payloads. One struct per command type.
     // ---------------------------------------------------------------------
 
     struct KLS_CmdMove
@@ -91,11 +85,9 @@ namespace KLS::core
             KLS::KLS_NavigationManager* nav_mgr,
             KLS::KLS_TerrainManager* terrain_mgr,
             KLS_GameDatabase* db,
-            KLS_PlayerResources* resources,
-            std::function<KLS_Entity(const std::string&, float, float)> spawnUnitCallback);
+            KLS_AOE_PlayerManager* players,
+            std::function<KLS_Entity(const std::string&, float, float, uint8_t)> spawnUnitCallback);
 
-        // Optional dependency: used to find a free spot near the rally point at spawn time.
-        // If null, UpdateProduction falls back to spawning at the raw rally position.
         void SetOccupancyManager(KLS::KLS_OccupancyManager* occ) { m_OccupancyMgr = occ; }
 
         void QueueMoveCommand(const std::vector<KLS_Entity>& entities, const KLS::KLS_WorldPos& target_pos, bool append = false);
@@ -110,14 +102,9 @@ namespace KLS::core
 
         void Tick(float delta_time);
 
-        // Building construction visuals: fractions of the building def's m_ModelScale.
         static constexpr float k_SiteScaleFraction = 0.2f;
         static constexpr float k_ConstructStartFraction = 0.2f;
 
-        // Single place that writes a building's visual scale. Computes
-        // m_Scale = def.m_ModelScale * fraction where fraction depends on the
-        // construction state (and, in future, damage). Construction (and any future
-        // damage system) call this; nobody writes the building's m_Scale directly.
         static void WriteBuildingVisualScale(KLSC_Building& b, KLSC_Transform& t, const KLS_BuildingDef& bdef);
 
     private:
@@ -126,14 +113,13 @@ namespace KLS::core
         KLS::KLS_TerrainManager* m_TerrainMgr = nullptr;
         KLS::KLS_OccupancyManager* m_OccupancyMgr = nullptr;
         KLS_GameDatabase* m_Db = nullptr;
-        KLS_PlayerResources* m_Resources = nullptr;
-        std::function<KLS_Entity(const std::string&, float, float)> m_SpawnUnitCallback;
+        KLS_AOE_PlayerManager* m_Players = nullptr;
+        std::function<KLS_Entity(const std::string&, float, float, uint8_t)> m_SpawnUnitCallback;
 
         std::vector<KLS_Command> m_CommandQueue;
 
         void ProcessCommands();
 
-        // Per-payload command handlers — dispatched by std::visit in ProcessCommands.
         void HandleCommand(const KLS_CmdMove& cmd);
         void HandleCommand(const KLS_CmdStop& cmd);
         void HandleCommand(const KLS_CmdGather& cmd);
@@ -144,21 +130,16 @@ namespace KLS::core
         void UpdateMovement(float delta_time);
         void UpdateGathering(float delta_time);
         void UpdateProduction(float delta_time);
+        void UpdateBuilding(float delta_time);
 
         float SampleTerrainHeight(float x, float z) const;
         bool IsSpawnCellBlocked(const KLS::KLS_AABB& box, KLS_Entity ignore_entity) const;
 
-        void UpdateBuilding(float delta_time);
-
-        // Approach cell + FindPath setup for a gather target; sets the command's
-        // GoingToResource state. Returns false if no path.
         bool StartGoingToResource(KLSC_UnitCommand& cmd, const KLSC_Unit& unit,
             const KLSC_Transform& transform, KLS_Entity resourceEntity);
 
         void AdvanceCommandQueues();
 
-        // Start an order on a unit — shared by ProcessCommands (replace) and
-        // AdvanceCommandQueues (pop). Each dispatches to the corresponding Start*.
         void StartOrder(KLS_Entity entity, KLS_UnitOrder& order);
 
         bool StartMove(KLSC_UnitCommand& cmd, const KLSC_Unit& unit, const KLSC_Transform& transform,

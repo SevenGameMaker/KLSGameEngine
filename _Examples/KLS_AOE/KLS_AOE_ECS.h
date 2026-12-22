@@ -114,7 +114,8 @@ namespace KLS::core
         uint32_t m_DefId = 0;
         KLS_ResourceType m_Type = KLS_ResourceType::Wood;
         float m_RemainingAmount = 1000.0f;
-        uint64_t m_OccupancyReservation = 0;   // id returned by OccupancyManager::Reserve; 0 = none
+        bool m_Infinite = false;              // Farm — never depletes; harvest skips the depletion check
+        uint64_t m_OccupancyReservation = 0;
     };
 
     struct KLSC_Gatherer
@@ -126,7 +127,7 @@ namespace KLS::core
 
     struct KLSC_ProductionQueue
     {
-        static constexpr int MAX_QUEUED = 5;
+        static constexpr int MAX_QUEUED = 100;
         uint32_t m_UnitDefIds[MAX_QUEUED] = {};
         uint8_t m_QueuedCount = 0;
         uint32_t m_CurrentUnitDefId = 0;

@@ -46,27 +46,60 @@ namespace KLS::core
     {
         // --- Town Center ---
         KLS_BuildingDef tc;
-        tc.m_SizeX = 6;
-        tc.m_SizeZ = 6;
-        tc.m_MaxHealth = 1500;
-        tc.m_MeshPath = "Meshes/hut7.obj";
-        tc.m_ModelScale = 0.1f;
+        tc.m_SizeX = 6; tc.m_SizeZ = 6; tc.m_MaxHealth = 1500;
+        tc.m_MeshPath = "Meshes/hut7.obj"; tc.m_ModelScale = 0.1f;
         tc.m_BuildTime = 15.0f;
-        tc.m_AcceptsResources = 0b111;   // Gold | Wood | Food
+        tc.m_Cost = { 0, 275, 0 };
+        tc.m_AcceptsResources = 0b111;
         tc.m_Commands.push_back({ KLS_CommandType::Train, "Train Worker", "Train a worker", "",{}, "", "Worker" });
         m_Registry.Register<KLS_BuildingDef>("TownCenter", tc);
 
         // --- Barracks ---
         KLS_BuildingDef barracks;
-        barracks.m_SizeX = 4;
-        barracks.m_SizeZ = 4;
-        barracks.m_MaxHealth = 1000;
-        barracks.m_MeshPath = "Meshes/hut5.obj";
-        barracks.m_ModelScale = 0.1f;
+        barracks.m_SizeX = 4; barracks.m_SizeZ = 4; barracks.m_MaxHealth = 1000;
+        barracks.m_MeshPath = "Meshes/hut5.obj"; barracks.m_ModelScale = 0.1f;
         barracks.m_BuildTime = 10.0f;
-        barracks.m_AcceptsResources = 0;   // Not a drop-off
+        barracks.m_Cost = { 0, 150, 0 };
+        barracks.m_AcceptsResources = 0;
         barracks.m_Commands.push_back({ KLS_CommandType::Train, "Train Soldier", "Train a soldier", "",{}, "", "Soldier" });
         m_Registry.Register<KLS_BuildingDef>("Barracks", barracks);
+
+        // --- Lumber Mill (wood drop-off) ---
+        KLS_BuildingDef lumberMill;
+        lumberMill.m_SizeX = 3; lumberMill.m_SizeZ = 3; lumberMill.m_MaxHealth = 600;
+        lumberMill.m_MeshPath = "Meshes/hut5.obj"; lumberMill.m_ModelScale = 0.1f;
+        lumberMill.m_BuildTime = 10.0f;
+        lumberMill.m_Cost = { 0, 100, 0 };
+        lumberMill.m_AcceptsResources = 0b010;
+        m_Registry.Register<KLS_BuildingDef>("LumberMill", lumberMill);
+
+        // --- Gold Mine (gold drop-off) ---
+        KLS_BuildingDef goldMine;
+        goldMine.m_SizeX = 3; goldMine.m_SizeZ = 3; goldMine.m_MaxHealth = 600;
+        goldMine.m_MeshPath = "Meshes/hut5.obj"; goldMine.m_ModelScale = 0.1f;
+        goldMine.m_BuildTime = 10.0f;
+        goldMine.m_Cost = { 0, 100, 0 };
+        goldMine.m_AcceptsResources = 0b001;
+        m_Registry.Register<KLS_BuildingDef>("GoldMine", goldMine);
+
+        // --- Mill (food drop-off) ---
+        KLS_BuildingDef mill;
+        mill.m_SizeX = 3; mill.m_SizeZ = 3; mill.m_MaxHealth = 600;
+        mill.m_MeshPath = "Meshes/hut7.obj"; mill.m_ModelScale = 0.1f;
+        mill.m_BuildTime = 10.0f;
+        mill.m_Cost = { 0, 100, 0 };
+        mill.m_AcceptsResources = 0b100;
+        m_Registry.Register<KLS_BuildingDef>("Mill", mill);
+
+        // --- Farm (food source — infinite, worked by a gatherer) ---
+        KLS_BuildingDef farm;
+        farm.m_SizeX = 3; farm.m_SizeZ = 3; farm.m_MaxHealth = 400;
+        farm.m_MeshPath = "Meshes/hut7.obj"; farm.m_ModelScale = 0.1f;
+        farm.m_BuildTime = 8.0f;
+        farm.m_Cost = { 0, 60, 0 };
+        farm.m_AcceptsResources = 0;
+        farm.m_ProducesResource = KLS_ResourceType::Food;
+        m_Registry.Register<KLS_BuildingDef>("Farm", farm);
 
         // --- Worker ---
         KLS_UnitDef worker;
@@ -80,6 +113,7 @@ namespace KLS::core
         worker.m_CarryCapacity = 3.0f;
         worker.m_MoveProfile = { 1.05f, 5.0f, 1.0f, 5.0f };
         worker.m_BuildTime = 1.0f;
+        worker.m_Cost = { 0, 0, 50 };
         worker.m_Commands.push_back({ KLS_CommandType::Move, "Move", "Move to location", "Textures/aoe/move.png",{}, "", "" });
         worker.m_Commands.push_back({ KLS_CommandType::Stop, "Stop", "Stop all actions", "",{}, "", "" });
         worker.m_Commands.push_back({ KLS_CommandType::Gather, "Gather", "Gather resources", "",{}, "", "" });
@@ -99,7 +133,8 @@ namespace KLS::core
         soldier.m_GatherRate = 0.0f;        // soldiers do not gather
         soldier.m_CarryCapacity = 0.0f;
         soldier.m_MoveProfile = { 1.05f, 5.0f, 1.0f, 5.0f };
-        soldier.m_BuildTime = 3.0f;
+        soldier.m_BuildTime = 0.5f;
+		soldier.m_Cost = { 20, 0, 60 };
         soldier.m_Commands.push_back({ KLS_CommandType::Move, "Move", "Move to location", "Textures/aoe/move.png",{}, "", "" });
         soldier.m_Commands.push_back({ KLS_CommandType::Stop, "Stop", "Stop all actions", "",{}, "", "" });
         soldier.m_Commands.push_back({ KLS_CommandType::Attack, "Attack", "Attack target", "",{}, "", "" });
@@ -110,21 +145,25 @@ namespace KLS::core
         KLS_ResourceDef tree;
         tree.m_ResourceType = KLS_ResourceType::Wood;
         tree.m_MaxAmount = 200;
-        tree.m_MeshPath = "Meshes/hut7.obj";
-        tree.m_ModelScale = 0.1f;
+        tree.m_MeshPath = "Meshes/Trees/tree1.obj";
+        tree.m_MeshPaths = {
+    "Meshes/Trees/Tree1.obj", "Meshes/Trees/Tree2.obj", "Meshes/Trees/Tree3.obj", "Meshes/Trees/Tree4.obj",
+    "Meshes/Trees/Tree5.obj", "Meshes/Trees/Tree6.obj", "Meshes/Trees/Tree7.obj", "Meshes/Trees/Tree8.obj"
+        };
+
+        tree.m_ModelScale = .250f;
         tree.m_SizeX = 1;
         tree.m_SizeZ = 1;
         m_Registry.Register<KLS_ResourceDef>("Tree", tree);
 
-        // --- Gold Mine ---
+        // --- Gold Vein (resource node, was "GoldMine") ---
         KLS_ResourceDef gold;
         gold.m_ResourceType = KLS_ResourceType::Gold;
         gold.m_MaxAmount = 1000;
         gold.m_MeshPath = "Meshes/hut5.obj";
         gold.m_ModelScale = 0.1f;
-        gold.m_SizeX = 3;
-        gold.m_SizeZ = 3;
-        m_Registry.Register<KLS_ResourceDef>("GoldMine", gold);
+        gold.m_SizeX = 3; gold.m_SizeZ = 3;
+        m_Registry.Register<KLS_ResourceDef>("GoldVein", gold);
     }
 
     void KLS_GameDatabase::ResolveCommandIcons(KLS::core::KLS_Application& app, std::vector<KLS_CommandDef>& commands)
@@ -212,6 +251,9 @@ namespace KLS::core
                 if (val.contains("carry_capacity")) unit.m_CarryCapacity = val["carry_capacity"];
                 if (val.contains("mesh_path")) unit.m_MeshPath = val["mesh_path"].get<std::string>();
                 if (val.contains("build_time")) unit.m_BuildTime = val["build_time"];
+                if (val.contains("cost_gold")) unit.m_Cost.m_Gold = val["cost_gold"];
+                if (val.contains("cost_wood")) unit.m_Cost.m_Wood = val["cost_wood"];
+                if (val.contains("cost_food")) unit.m_Cost.m_Food = val["cost_food"];
 
                 m_Registry.Register<KLS_UnitDef>(key, unit);
             }
@@ -234,6 +276,9 @@ namespace KLS::core
                 if (val.contains("max_health")) bld.m_MaxHealth = val["max_health"];
                 if (val.contains("mesh_path")) bld.m_MeshPath = val["mesh_path"].get<std::string>();
                 if (val.contains("build_time")) bld.m_BuildTime = val["build_time"];
+                if (val.contains("cost_gold")) bld.m_Cost.m_Gold = val["cost_gold"];
+                if (val.contains("cost_wood")) bld.m_Cost.m_Wood = val["cost_wood"];
+                if (val.contains("cost_food")) bld.m_Cost.m_Food = val["cost_food"];
 
                 m_Registry.Register<KLS_BuildingDef>(key, bld);
             }
@@ -255,7 +300,12 @@ namespace KLS::core
                 if (val.contains("size_z")) res.m_SizeZ = val["size_z"];
                 if (val.contains("max_amount")) res.m_MaxAmount = val["max_amount"];
                 if (val.contains("mesh_path")) res.m_MeshPath = val["mesh_path"].get<std::string>();
-
+                if (val.contains("mesh_paths") && val["mesh_paths"].is_array())
+                {
+                    res.m_MeshPaths.clear();
+                    for (const auto& p : val["mesh_paths"])
+                        res.m_MeshPaths.push_back(p.get<std::string>());
+                }
                 m_Registry.Register<KLS_ResourceDef>(key, res);
             }
         }

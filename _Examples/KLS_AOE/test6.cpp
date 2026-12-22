@@ -15,6 +15,7 @@
 
 #include "KLS_AOE_ECS.h"
 #include "KLS_AOE_CommandSystem.h"
+#include "KLS_AOE_PlayerManager.h"
 
 #include <filesystem>
 
@@ -25,7 +26,7 @@ namespace KLS_AOE_Test
     static KLS::KLS_ModificationManager* g_mod_mgr = nullptr;
     static KLS::KLS_NavigationManager* g_nav_mgr = nullptr;
     static KLS::core::KLS_CommandSystem* g_cmd_sys = nullptr;
-    static KLS::core::KLS_PlayerResources* g_resources = nullptr;
+    static KLS::core::KLS_AOE_PlayerManager* g_players = nullptr;
     static KLS::core::KLS_GameDatabase* g_db = nullptr;
 
     void RunTest6(KLS::core::KLS_Level* level)
@@ -39,14 +40,16 @@ namespace KLS_AOE_Test
         g_terrain_mgr = new KLS::KLS_TerrainManager();
         g_nav_mgr = new KLS::KLS_NavigationManager();
         g_cmd_sys = new KLS::core::KLS_CommandSystem();
-        g_resources = new KLS::core::KLS_PlayerResources();
+        g_players = new KLS::core::KLS_AOE_PlayerManager();
         g_db = new KLS::core::KLS_GameDatabase();
+
+        g_players->AddPlayer(0, KLS::core::KLS_AOE_PlayerKind::Human, 500, 500, 500);
 
         g_terrain_mgr->Initialize(g_mod_mgr);
         g_nav_mgr->Initialize(level->getApplication(), g_terrain_mgr, g_mod_mgr);
 
-        auto spawnCb = [](const std::string&, float, float) -> KLS::core::KLS_Entity { return {}; };
-        g_cmd_sys->Initialize(world, g_nav_mgr, g_terrain_mgr, g_db, g_resources, spawnCb);
+        auto spawnCb = [](const std::string&, float, float, uint8_t) -> KLS::core::KLS_Entity { return {}; };
+        g_cmd_sys->Initialize(world, g_nav_mgr, g_terrain_mgr, g_db, g_players, spawnCb);
 
         for (int tx = 0; tx <= 1; ++tx)
             for (int tz = 0; tz <= 1; ++tz)
@@ -97,6 +100,8 @@ namespace KLS_AOE_Test
                 world->setComponent(e, m);
                 world->setComponent(e, u);
                 world->setComponent(e, cmd);
+                world->setComponent(e, KLS::core::KLSC_PlayerOwner{ 0 });
+                world->setComponent(e, KLS::core::KLSC_UnitCommandQueue{});
                 world->setComponent(e, KLS::core::KLSC_Selectable{});
             }
         }
@@ -127,7 +132,7 @@ namespace KLS_AOE_Test
         g_units.clear();
 
         if (g_cmd_sys) { delete g_cmd_sys; g_cmd_sys = nullptr; }
-        if (g_resources) { delete g_resources; g_resources = nullptr; }
+        if (g_players) { delete g_players; g_players = nullptr; }
         if (g_db) { delete g_db; g_db = nullptr; }
         if (g_nav_mgr) { delete g_nav_mgr; g_nav_mgr = nullptr; }
         if (g_terrain_mgr) { delete g_terrain_mgr; g_terrain_mgr = nullptr; }

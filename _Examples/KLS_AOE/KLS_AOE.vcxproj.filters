@@ -90,6 +90,9 @@
     <ClCompile Include="KLS_AOE_GameHud.cpp">
       <Filter>Source Files\_KLS_AOE_Source</Filter>
     </ClCompile>
+    <ClCompile Include="KLS_AOE_PlayerManager.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="KLS_AOE_CommandSystem.h">
@@ -144,6 +147,9 @@
       <Filter>Header Files\_KLS_AOE_Includes</Filter>
     </ClInclude>
     <ClInclude Include="KLS_AOE_GameState.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_PlayerManager.h">
       <Filter>Header Files\_KLS_AOE_Includes</Filter>
     </ClInclude>
   </ItemGroup>

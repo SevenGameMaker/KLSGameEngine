@@ -15,8 +15,10 @@
 #include "KLS_AOE_CommandSystem.h"
 #include "KLS_AOE_GameDatabase.h"
 #include "KLS_AOE_GameState.h"
+#include "KLS_AOE_PlayerManager.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -61,6 +63,7 @@ namespace KLS
             bool onMouseWheel(const KLS_Event& e) override;
 
             bool HandleBuildingPlacementClick();
+            bool HandlePatrolPlacementClick();
             bool HandleSingleClickSelect(
                 KLS_ECSWorld* world,
                 const KLSC_Transform& camTransform,
@@ -72,25 +75,28 @@ namespace KLS
                 const KLSC_Transform& camTransform,
                 const KLSC_Camera& camComp,
                 const glm::vec4& viewportRect);
-            bool HandleBuildingClick(KLS::KLS_WorldPos hitPos, bool append);
-            bool HandleResourceClick(KLS::KLS_WorldPos hitPos, bool append);
-            bool HandlePatrolPlacementClick();
+            bool HandleResourceClick(KLS::KLS_WorldPos hitPos, bool append = false);
+            bool HandleBuildingClick(KLS::KLS_WorldPos hitPos, bool append = false);
 
             // ---------------------------------------------------------------------
             // Creation and gameplay
             // ---------------------------------------------------------------------
             bool createCamera();
             bool spawnUnit(const std::string& typeName);
-            KLS::core::KLS_Entity spawnUnitAt(const std::string& typeName, float x, float z);
+            KLS::core::KLS_Entity spawnUnitAt(const std::string& typeName, float x, float z, uint8_t ownerId);
             void spawnResourceNode(const std::string& typeName, float x, float z);
-            KLS::core::KLS_Entity placeBuilding(const std::string& typeName, float x, float z);
-            void SpawnCommandPing(const KLS::KLS_WorldPos& pos, ImU32 color);
+            KLS::core::KLS_Entity placeBuilding(const std::string& typeName, float x, float z, uint8_t ownerId);
 
             void spawnTerrainVisuals();
             float GetTerrainHeight(float x, float z) const;
 
+            void setupDefaultMap();
+            void spawnDefaultUnits();
+            void spawnDefaultTrees();
+            void spawnDefaultGoldVeins();
+
             // ---------------------------------------------------------------------
-            // GUI (delegates to the HUD / debug-overlay classes)
+            // GUI
             // ---------------------------------------------------------------------
             void ImGuiPreFrame(const double& elapsedtime) override;
             void OnCommandButtonClicked(const KLS::core::KLS_CommandDef& cmd);
@@ -105,6 +111,8 @@ namespace KLS
             {
                 return KLS::KLS_PlacementQuery(m_TerrainMgr, m_OccupancyMgr);
             }
+
+            void SpawnCommandPing(const KLS::KLS_WorldPos& pos, ImU32 color);
 
         private:
             // ---------------------------------------------------------------------
@@ -123,7 +131,9 @@ namespace KLS
             KLS::core::KLS_CommandSystem* m_CmdSys = nullptr;
             KLS::core::KLS_GameDatabase* m_Db = nullptr;
 
-            KLS::core::KLS_PlayerResources m_PlayerResources;
+            KLS_AOE_PlayerManager m_Players;
+            uint8_t m_LocalPlayerId = 0;
+
             std::vector<KLS::core::KLS_Entity> m_SelectedUnits;
             KLS::core::KLS_Entity m_CameraEntity = {};
             std::vector<KLS::core::KLS_Entity> m_OwnedEntities;
@@ -133,7 +143,6 @@ namespace KLS
 
             std::unordered_map<KLS::KLS_TerrainTileCoord, KLS::core::KLS_Entity> m_TerrainVisualEntities;
 
-            // HUD + debug overlay (created in create(), destroyed in cleanup()).
             std::unique_ptr<KLS_AOE_GameHud> m_Hud;
             std::unique_ptr<KLS_AOE_GameDebugOverlay> m_DebugOverlay;
 

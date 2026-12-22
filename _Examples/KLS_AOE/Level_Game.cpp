@@ -7,10 +7,9 @@
 #include <KLS_Core/KLS_ImGui/_Include/KLS_ImGui.h>
 
 #include "KLS_AOE_ECS.h"
-#include "KLS_AOE_Interaction.h"
-#include "KLS_AOE_IDs.h"
-#include "KLS_AOE_GameHud.h" 
+#include "KLS_AOE_GameHud.h"
 #include "KLS_AOE_GameDebugOverlay.h"
+#include "KLS_AOE_IDs.h"
 #include "tests.h"
 
 #include <cmath>
@@ -25,13 +24,17 @@ namespace KLS
         void Level_Game::preloadAssets()
         {
             std::filesystem::path assetDir = std::filesystem::current_path() / "Assets";
-            m_Assets.m_SoldierMesh = getApplication()->getAssetManager()->getPersistentAssetId(
-                KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "cone.obj");
-            m_Assets.m_SoldierMaterial = getApplication()->getAssetManager()->getPersistentAssetId(
-                KLS::core::KLS_ASSET_TYPE::KLSAT_MATERIAL, assetDir / "Materials" / "HelloWorld.kmat");
-
-            m_Assets.m_BuildingMesh = getApplication()->getAssetManager()->getPersistentAssetId(
-                KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "FBX" / "Barn.fbx");
+            m_Assets.m_SoldierMesh = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "cone.obj");
+            m_Assets.m_SoldierMaterial = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MATERIAL, assetDir / "Materials" / "HelloWorld.kmat");
+            m_Assets.m_BuildingMesh = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "FBX" / "Barn.fbx");
+            m_Assets.m_TreeMesh1 = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "Trees" / "Tree1.obj");
+            m_Assets.m_TreeMesh2 = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "Trees" / "Tree2.obj");
+            m_Assets.m_TreeMesh3 = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "Trees" / "Tree3.obj");
+            m_Assets.m_TreeMesh4 = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "Trees" / "Tree4.obj");
+            m_Assets.m_TreeMesh5 = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "Trees" / "Tree5.obj");
+            m_Assets.m_TreeMesh6 = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "Trees" / "Tree6.obj");
+            m_Assets.m_TreeMesh7 = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "Trees" / "Tree7.obj");
+            m_Assets.m_TreeMesh8 = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "Trees" / "Tree8.obj");
         }
 
         Level_Game::Level_Game() = default;
@@ -81,16 +84,17 @@ namespace KLS
                 m_NavMgr,
                 m_TerrainMgr,
                 m_Db,
-                &m_PlayerResources,
-                [this](const std::string& unitName, float x, float z) -> KLS::core::KLS_Entity
+                &m_Players,
+                [this](const std::string& unitName, float x, float z, uint8_t ownerId) -> KLS::core::KLS_Entity
                 {
-                    return spawnUnitAt(unitName, x, z);
+                    return spawnUnitAt(unitName, x, z, ownerId);
                 });
             m_CmdSys->SetOccupancyManager(m_OccupancyMgr);
 
-            m_PlayerResources.m_Gold = 500;
-            m_PlayerResources.m_Wood = 500;
-            m_PlayerResources.m_Food = 500;
+            // Player 0 = the local human.
+            m_LocalPlayerId = 0;
+            m_Players.Clear();
+            m_Players.AddPlayer(m_LocalPlayerId, KLS_AOE_PlayerKind::Human, 500, 500, 500);
 
             for (int tx = -1; tx <= 1; ++tx)
             {
@@ -104,7 +108,8 @@ namespace KLS
                 getECSWorld(),
                 m_Db,
                 &m_SelectedUnits,
-                &m_PlayerResources,
+                &m_Players,
+                m_LocalPlayerId,
                 getApplication()->getAssetManager(),
                 getApplication()->getDerivedAssets(),
                 getApplication()->getImGui(),
@@ -121,7 +126,7 @@ namespace KLS
                 &m_Input,
                 &m_BuildingPlacement,
                 &m_SelectedUnits,
-                &m_PatrolPlacement);        
+                &m_PatrolPlacement);
 
             return KLS_SUCCESS;
         }
@@ -131,21 +136,32 @@ namespace KLS
             KLS_Level::load();
 
             spawnTerrainVisuals();
+            setupDefaultMap();
+        }
 
+        void Level_Game::setupDefaultMap()
+        {
+            spawnDefaultUnits();
+            spawnDefaultTrees();
+            spawnDefaultGoldVeins();
+        }
+
+        void Level_Game::spawnDefaultUnits()
+        {
             for (int i = 0; i < 3; ++i)
-            {
                 spawnUnit("Worker");
-            }
+        }
 
+        void Level_Game::spawnDefaultTrees()
+        {
             for (int i = 0; i < 5; ++i)
-            {
                 spawnResourceNode("Tree", static_cast<float>(rand() % 30) + 10, static_cast<float>(rand() % 30) + 10);
-            }
+        }
 
+        void Level_Game::spawnDefaultGoldVeins()
+        {
             for (int i = 0; i < 2; ++i)
-            {
-                spawnResourceNode("GoldMine", static_cast<float>(rand() % 30) - 20, static_cast<float>(rand() % 30) - 20);
-            }
+                spawnResourceNode("GoldVein", static_cast<float>(rand() % 30) - 20, static_cast<float>(rand() % 30) - 20);
         }
 
         void Level_Game::unload()
@@ -153,9 +169,7 @@ namespace KLS
             auto* world = getECSWorld();
             auto* assetMgr = getApplication() ? getApplication()->getAssetManager() : nullptr;
 
-            // Unregister the runtime terrain mesh assets (per-tile, created in load()).
-            // They're session-only runtime assets; the entity's KLSC_Mesh::m_MeshAsset holds
-            // the id. Do this before clearing the map / destroying the entities.
+            // Unregister runtime terrain mesh assets (per-tile, created in load()).
             if (world && assetMgr)
             {
                 for (const auto& [coord, e] : m_TerrainVisualEntities)
@@ -168,9 +182,7 @@ namespace KLS
             }
             m_TerrainVisualEntities.clear();
 
-            // Unregister the ImGui texture tokens for the command icons. (The derived asset
-            // records themselves are app-lifetime — created once at DB init in
-            // ResolveCommandIcons — so nothing to release there.)
+            // Unregister ImGui texture tokens for command icons.
             if (auto* imgui = getApplication() ? getApplication()->getImGui() : nullptr)
             {
                 for (auto& [assetId, token] : m_GuiResources.m_IconTextureTokens)
@@ -178,16 +190,12 @@ namespace KLS
             }
             m_GuiResources.m_IconTextureTokens.clear();
 
-            // Destroy every entity we spawned/tracked. Do NOT destroy the camera or other
-            // base-level entities.
             if (world)
             {
                 for (const auto& e : m_OwnedEntities)
                 {
                     if (!e.isValid()) continue;
 
-                    // Release any occupancy reservation this entity owns so a reload doesn't
-                    // inherit stale blockers.
                     if (m_OccupancyMgr)
                     {
                         KLSC_Building b;
@@ -205,14 +213,13 @@ namespace KLS
             m_OwnedEntities.clear();
             m_SelectedUnits.clear();
 
-            // Ghost is also owned, but tracked via a different path (spawned mid-move).
             if (m_BuildingPlacement.m_GhostEntity.isValid() && world)
             {
                 world->destroyEntity(m_BuildingPlacement.m_GhostEntity);
                 m_BuildingPlacement.m_GhostEntity = {};
             }
 
-            // Reset per-level interaction state — nothing should carry across a level switch.
+            // Reset per-level interaction state.
             m_BuildingPlacement.m_IsActive = false;
             m_BuildingPlacement.m_BuildingDefId = 0;
             m_BuildingPlacement.m_GhostValidity = 0.0f;
@@ -234,8 +241,6 @@ namespace KLS
 
         bool Level_Game::cleanup()
         {
-            // The HUD and debug overlay hold raw pointers to the managers we delete below —
-            // release them first.
             m_Hud.reset();
             m_DebugOverlay.reset();
 
@@ -244,6 +249,8 @@ namespace KLS
             if (m_NavMgr) { delete m_NavMgr; m_NavMgr = nullptr; }
             if (m_TerrainMgr) { delete m_TerrainMgr; m_TerrainMgr = nullptr; }
             if (m_ModMgr) { delete m_ModMgr; m_ModMgr = nullptr; }
+
+            m_Players.Clear();
 
             return KLS_Level::cleanup();
         }
@@ -306,7 +313,6 @@ namespace KLS
         {
             KLS_Level::ImGuiPreFrame(elapsedtime);
 
-            // Feed viewport size to the camera control components so edge scroll knows its bounds.
             ImGuiViewport* vp = ImGui::GetMainViewport();
             if (auto* world = getECSWorld(); world && vp)
             {
@@ -341,8 +347,7 @@ namespace KLS
             else if (cmd.m_Type == KLS::core::KLS_CommandType::Train)
             {
                 uint32_t unitDefId = m_Db->HashString(cmd.m_TargetUnitName);
-                //for (int x =0; x<10; x++)
-                    m_CmdSys->QueueTrainCommand(m_SelectedUnits, unitDefId);
+                m_CmdSys->QueueTrainCommand(m_SelectedUnits, unitDefId);
             }
             else if (cmd.m_Type == KLS::core::KLS_CommandType::Patrol)
             {
@@ -352,6 +357,16 @@ namespace KLS
                 m_PatrolPlacement.m_HasPreview = false;
                 KLS_INFO("Entering Patrol Mode");
             }
+        }
+
+        void Level_Game::SpawnCommandPing(const KLS::KLS_WorldPos& pos, ImU32 color)
+        {
+            KLS_AOE_CommandPing ping;
+            ping.m_Pos = pos;
+            ping.m_Age = 0.0f;
+            ping.m_Duration = 0.5f;
+            ping.m_Color = color;
+            m_Input.m_CommandPings.push_back(ping);
         }
     }
 }

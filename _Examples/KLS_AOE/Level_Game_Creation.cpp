@@ -20,7 +20,6 @@ namespace KLS
             auto* world = getECSWorld();
             if (!world) return KLS_FAILURE;
 
-            // Camera is NOT tracked - it is owned by the app's camera system.
             m_CameraEntity = world->createEntity("camera_main");
             if (!m_CameraEntity.isValid()) return KLS_FAILURE;
 
@@ -60,19 +59,19 @@ namespace KLS
             control.m_TargetZ = 0.0f;
 
             control.m_Yaw = 0.0f;
-            control.m_Pitch = -0.7f;       // ~-28°, looking down
-            control.m_Distance = 60.0f;    // meters from target
+            control.m_Pitch = -0.7f;
+            control.m_Distance = 60.0f;
 
             control.m_MinDistance = 15.0f;
             control.m_MaxDistance = 160.0f;
 
-            control.m_PanSpeed = 40.0f;   // m/s
-            control.m_FastFactor = 3.0f;    // Shift multiplier
-            control.m_ZoomSpeed = 12.0f;   // m/s per wheel notch
-            control.m_YawSpeed = 1.6f;    // rad/s
+            control.m_PanSpeed = 40.0f;
+            control.m_FastFactor = 3.0f;
+            control.m_ZoomSpeed = 12.0f;
+            control.m_YawSpeed = 1.6f;
 
-            control.m_EdgeScrollMargin = 8.0f;   // px
-            control.m_EdgeScrollSpeed = 40.0f;  // m/s at edge
+            control.m_EdgeScrollMargin = 8.0f;
+            control.m_EdgeScrollSpeed = 40.0f;
             control.m_EdgeScrollEnabled = true;
             control.m_PanWithCursor = true;
 
@@ -93,7 +92,7 @@ namespace KLS
             return KLS_SUCCESS;
         }
 
-        KLS::core::KLS_Entity Level_Game::spawnUnitAt(const std::string& typeName, float x, float z)
+        KLS::core::KLS_Entity Level_Game::spawnUnitAt(const std::string& typeName, float x, float z, uint8_t ownerId)
         {
             auto* world = getECSWorld();
             if (!world) return {};
@@ -102,7 +101,7 @@ namespace KLS
             KLS_Entity e = world->createEntity(entityName);
             if (!e.isValid()) return {};
 
-            const KLS::core::KLS_UnitDef* def = m_Db->GetUnitDefByName(typeName);
+            const KLS_UnitDef* def = m_Db->GetUnitDefByName(typeName);
             if (!def) { world->destroyEntity(e); return {}; }
 
             float y = GetTerrainHeight(x, z);
@@ -145,7 +144,8 @@ namespace KLS
             world->setComponent(e, cmd);
             world->setComponent(e, off);
             world->setComponent(e, pb);
-            world->setComponent(e, KLSC_UnitCommandQueue{});   // per-unit pending order queue
+            world->setComponent(e, KLSC_PlayerOwner{ ownerId });
+            world->setComponent(e, KLSC_UnitCommandQueue{});
             world->setComponent(e, KLSC_Selectable{});
 
             if (def->m_GatherRate > 0.0f)
@@ -154,16 +154,15 @@ namespace KLS
                 g.m_GatherRate = def->m_GatherRate;
                 g.m_CarryCapacity = def->m_CarryCapacity;
 
-                // Hidden carry-marker entity — shown by UpdateGathering when carrying.
                 std::string markerName = entityName + "_carry";
                 KLS_Entity marker = world->createEntity(markerName);
                 if (marker.isValid())
                 {
                     KLSC_Transform mt;
                     mt.m_Translation[0] = x;
-                    mt.m_Translation[1] = y + 1.5f;   // above the unit
+                    mt.m_Translation[1] = y + 1.5f;
                     mt.m_Translation[2] = z;
-                    mt.m_Scale[0] = 0.0f; mt.m_Scale[1] = 0.0f; mt.m_Scale[2] = 0.0f; // hidden
+                    mt.m_Scale[0] = 0.0f; mt.m_Scale[1] = 0.0f; mt.m_Scale[2] = 0.0f;
 
                     KLSC_Mesh mm;
                     mm.m_MeshAsset = GetMeshAsset("Meshes/sphere.obj");
@@ -186,12 +185,12 @@ namespace KLS
         {
             float x = static_cast<float>(rand() % 20);
             float z = static_cast<float>(rand() % 20);
-            return spawnUnitAt(typeName, x, z).isValid();
+            return spawnUnitAt(typeName, x, z, m_LocalPlayerId).isValid();
         }
 
         void Level_Game::spawnResourceNode(const std::string& typeName, float x, float z)
         {
-            const KLS::core::KLS_ResourceDef* def = m_Db->GetResourceDefByName(typeName);
+            const KLS_ResourceDef* def = m_Db->GetResourceDefByName(typeName);
             if (!def) return;
 
             auto* world = getECSWorld();
@@ -217,7 +216,13 @@ namespace KLS
             off.m_Offset[2] = def->m_ModelOffsetZ;
 
             KLSC_Mesh m;
-            m.m_MeshAsset = GetMeshAsset(def->m_MeshPath);
+            std::string meshPath = def->m_MeshPath;
+            if (!def->m_MeshPaths.empty())
+            {
+                const size_t idx = static_cast<size_t>(rand()) % def->m_MeshPaths.size();
+                meshPath = def->m_MeshPaths[idx];
+            }
+            m.m_MeshAsset = GetMeshAsset(meshPath);
             m.m_MaterialAsset = m_Assets.m_SoldierMaterial;
 
             KLSC_ResourceNode node;
@@ -225,8 +230,6 @@ namespace KLS
             node.m_Type = def->m_ResourceType;
             node.m_RemainingAmount = static_cast<float>(def->m_MaxAmount);
 
-            // Reserve a NavigationObstacle footprint so building placement, the ghost,
-            // the grid, and navigation treat this node as a blocker.
             {
                 const int64_t cx = static_cast<int64_t>(x * KLS::COORD_SCALE);
                 const int64_t cz = static_cast<int64_t>(z * KLS::COORD_SCALE);
@@ -256,12 +259,12 @@ namespace KLS
             TrackEntity(e);
         }
 
-        KLS::core::KLS_Entity Level_Game::placeBuilding(const std::string& typeName, float x, float z)
+        KLS::core::KLS_Entity Level_Game::placeBuilding(const std::string& typeName, float x, float z, uint8_t ownerId)
         {
             auto* world = getECSWorld();
             if (!world) return {};
 
-            const KLS::core::KLS_BuildingDef* bdef = m_Db->GetBuildingDefByName(typeName);
+            const KLS_BuildingDef* bdef = m_Db->GetBuildingDefByName(typeName);
             if (!bdef) return {};
 
             KLS::KLS_WorldPos buildPos(
@@ -276,7 +279,6 @@ namespace KLS
             bounds.m_min = KLS::KLS_WorldPos(buildPos.m_x - half_x, 0, buildPos.m_z - half_z);
             bounds.m_max = KLS::KLS_WorldPos(buildPos.m_x + half_x, 0, buildPos.m_z + half_z);
 
-            // Validate against the same rule the ghost used, before any side effects.
             {
                 const KLS::KLS_PlacementQuery placement = MakePlacementQuery();
                 const KLS::KLS_PlacementResult placementResult = placement.TestFootprint(bounds);
@@ -288,11 +290,16 @@ namespace KLS
                 }
             }
 
-            // Flatten to the building's current center height, not to sea level (0).
+            // Charge the placing player's cost. Refund on any later failure.
+            if (!m_Players.Spend(ownerId, bdef->m_Cost))
+            {
+                KLS_WARN("placeBuilding: player {} cannot afford '{}'", ownerId, typeName);
+                return {};
+            }
+
             float y = GetTerrainHeight(x, z);
             m_TerrainMgr->ModifyElevation(buildPos, static_cast<int32_t>(y * 1000.0f), 8.0f);
 
-            // Refresh the visible terrain meshes for every tile overlapping the flattened area.
             {
                 constexpr int64_t kFlattenRadiusUnits = 8 * KLS::COORD_SCALE;
                 const int64_t min_tx = KLS::KLS_FloorDiv(buildPos.m_x - kFlattenRadiusUnits, KLS::TERRAIN_TILE_SIZE_UNITS);
@@ -312,7 +319,11 @@ namespace KLS
 
             std::string buildingName = typeName + "_" + std::to_string(m_NextEntityId++);
             KLS_Entity building = world->createEntity(buildingName);
-            if (!building.isValid()) return {};
+            if (!building.isValid())
+            {
+                m_Players.Refund(ownerId, bdef->m_Cost);
+                return {};
+            }
 
             KLSC_Transform t;
             t.m_Translation[0] = x;
@@ -341,7 +352,6 @@ namespace KLS
             b.m_BuildProgress = 0.0f;
             b.m_BuildTime = bdef->m_BuildTime;
 
-            // Visual scale for the site (small) vs an instant-constructed building (full).
             KLS_CommandSystem::WriteBuildingVisualScale(b, t, *bdef);
 
             world->setComponent(building, t);
@@ -359,7 +369,20 @@ namespace KLS
 
             world->setComponent(building, b);
             world->setComponent(building, pb);
+            world->setComponent(building, KLSC_PlayerOwner{ ownerId });
             world->setComponent(building, KLSC_Selectable{});
+
+            // A "produces resource" building (Farm) is also an infinite resource node so
+            // gatherers can harvest from it.
+            if (bdef->m_ProducesResource != KLS_ResourceType::None)
+            {
+                KLSC_ResourceNode farmNode;
+                farmNode.m_DefId = bdef->m_Id;
+                farmNode.m_Type = bdef->m_ProducesResource;
+                farmNode.m_RemainingAmount = 1e9f;
+                farmNode.m_Infinite = true;
+                world->setComponent(building, farmNode);
+            }
 
             KLSC_ProductionQueue pq;
             pq.m_HasRallyPoint = true;
@@ -367,24 +390,14 @@ namespace KLS
             pq.m_RallyPoint.m_z = buildPos.m_z + half_z + 4 * KLS::COORD_SCALE;
             world->setComponent(building, pq);
 
-            KLS_INFO("placeBuilding: '{}' at ({}, {}) m, y={} m, rally=({}, {}) m, state={} buildTime={}",
-                typeName, x, z, y,
+            KLS_INFO("placeBuilding: '{}' by player {} at ({}, {}) m, y={} m, rally=({}, {}) m, state={} buildTime={}",
+                typeName, ownerId, x, z, y,
                 static_cast<float>(pq.m_RallyPoint.m_x) / KLS::COORD_SCALE,
                 static_cast<float>(pq.m_RallyPoint.m_z) / KLS::COORD_SCALE,
                 static_cast<int>(b.m_BuildState), b.m_BuildTime);
 
             TrackEntity(building);
             return building;
-        }
-
-        void Level_Game::SpawnCommandPing(const KLS::KLS_WorldPos& pos, ImU32 color)
-        {
-            KLS_AOE_CommandPing ping;
-            ping.m_Pos = pos;
-            ping.m_Age = 0.0f;
-            ping.m_Duration = 0.5f;
-            ping.m_Color = color;
-            m_Input.m_CommandPings.push_back(ping);
         }
 
         void Level_Game::spawnTerrainVisuals()
@@ -444,7 +457,7 @@ namespace KLS
             const auto& allTiles = m_TerrainMgr->GetAllTiles();
             auto tileIt = allTiles.find(coord);
             if (tileIt == allTiles.end() || !tileIt->second) return;
-            const KLS::KLS_TerrainTile* tile = tileIt->second;
+            const KLS_TerrainTile* tile = tileIt->second;
 
             std::string assetName = "terrain_" + std::to_string(coord.m_x) + "_" + std::to_string(coord.m_z);
             KLS_AssetId newMeshAssetId = KLS::core::KLS_TerrainMeshBuilder::CreateRuntimeMeshAsset(

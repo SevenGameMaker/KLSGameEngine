@@ -78,6 +78,10 @@ namespace KLS::core
         uint8_t m_AcceptsResources = 0;
 
         std::vector<KLS_CommandDef> m_Commands;
+
+        // If != None, this building is also a resource source of that type: placeBuilding
+        // attaches an infinite KLSC_ResourceNode so gatherers can harvest from it. (Farm = Food.)
+        KLS_ResourceType m_ProducesResource = KLS_ResourceType::None;
     };
 
     struct KLS_ResourceDef : public KLSI_Definition
@@ -85,6 +89,7 @@ namespace KLS::core
         KLS_ResourceType m_ResourceType = KLS_ResourceType::Wood;
         uint32_t m_MaxAmount = 1000;
         std::string m_MeshPath;
+        std::vector<std::string> m_MeshPaths;
         float m_ModelScale = 1.0f;
         float m_ModelOffsetX = 0.0f;
         float m_ModelOffsetY = 0.0f;

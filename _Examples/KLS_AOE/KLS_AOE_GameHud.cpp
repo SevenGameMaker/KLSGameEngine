@@ -11,7 +11,8 @@ namespace KLS::core
         KLS_ECSWorld* world,
         KLS_GameDatabase* db,
         const std::vector<KLS_Entity>* selectedUnits,
-        KLS_PlayerResources* resources,
+        KLS_AOE_PlayerManager* players,
+        uint8_t localPlayerId,
         KLS::core::KLS_AssetManager* assetMgr,
         KLS::core::KLS_DerivedAssetManager* derived,
         KLS::core::KLS_ImGui* imgui,
@@ -20,7 +21,8 @@ namespace KLS::core
         : m_World(world)
         , m_Db(db)
         , m_SelectedUnits(selectedUnits)
-        , m_Resources(resources)
+        , m_Players(players)
+        , m_LocalPlayerId(localPlayerId)
         , m_AssetMgr(assetMgr)
         , m_Derived(derived)
         , m_ImGui(imgui)
@@ -68,12 +70,14 @@ namespace KLS::core
 
     void KLS_AOE_GameHud::DrawResourceBar()
     {
-        if (!m_Resources) return;
+        if (!m_Players) return;
+        const KLS_AOE_PlayerState* player = m_Players->GetPlayer(m_LocalPlayerId);
+        if (!player) return;
 
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.84f, 0.0f, 1.0f));
-        ImGui::Text("Gold: %d", m_Resources->m_Gold); ImGui::SameLine(150);
-        ImGui::Text("Wood: %d", m_Resources->m_Wood); ImGui::SameLine(300);
-        ImGui::Text("Food: %d", m_Resources->m_Food);
+        ImGui::Text("Gold: %d", player->m_Resources.m_Gold); ImGui::SameLine(150);
+        ImGui::Text("Wood: %d", player->m_Resources.m_Wood); ImGui::SameLine(300);
+        ImGui::Text("Food: %d", player->m_Resources.m_Food);
         ImGui::PopStyleColor();
         ImGui::Separator();
     }
@@ -88,9 +92,9 @@ namespace KLS::core
             const KLS_ResourceDef* m_Resource = nullptr;
             uint32_t m_Count = 0;
             bool m_IsPrimary = false;
-            float m_RemainingAmount = 0.0f;   // for resources
-            float m_BuildProgress = 0.0f;     // for buildings
-            uint8_t m_BuildState = 0;         // KLS_BuildingState; for buildings
+            float m_RemainingAmount = 0.0f;
+            float m_BuildProgress = 0.0f;
+            uint8_t m_BuildState = 0;
         };
 
         std::vector<Group> groups;
@@ -224,6 +228,41 @@ namespace KLS::core
         ImGui::EndChild();
     }
 
+    uint8_t KLS_AOE_GameHud::PrimaryOwnerId() const
+    {
+        if (m_World && m_SelectedUnits && !m_SelectedUnits->empty())
+        {
+            KLSC_PlayerOwner owner;
+            if (m_World->getComponent(m_SelectedUnits->front(), owner))
+                return owner.m_PlayerId;
+        }
+        return m_LocalPlayerId;
+    }
+
+    bool KLS_AOE_GameHud::ResolveCommandCost(const KLS_CommandDef& cmd, KLS_CostDef& outCost) const
+    {
+        outCost = KLS_CostDef{};
+        if (!m_Db) return false;
+
+        if (cmd.m_Type == KLS_CommandType::Train && !cmd.m_TargetUnitName.empty())
+        {
+            if (const KLS_UnitDef* d = m_Db->GetUnitDefByName(cmd.m_TargetUnitName))
+            {
+                outCost = d->m_Cost;
+                return true;
+            }
+        }
+        else if (cmd.m_Type == KLS_CommandType::Build && !cmd.m_TargetBuildingName.empty())
+        {
+            if (const KLS_BuildingDef* d = m_Db->GetBuildingDefByName(cmd.m_TargetBuildingName))
+            {
+                outCost = d->m_Cost;
+                return true;
+            }
+        }
+        return false;
+    }
+
     void KLS_AOE_GameHud::DrawCommandGrid(const KLS_UnitDef* primaryUnitDef)
     {
         float remaining_height = ImGui::GetContentRegionAvail().y;
@@ -243,9 +282,7 @@ namespace KLS::core
             {
                 primaryBuildingDef = m_Db->GetBuildingDef(b.m_DefId);
                 if (primaryBuildingDef)
-                {
                     commands = &primaryBuildingDef->m_Commands;
-                }
             }
         }
 
@@ -255,16 +292,12 @@ namespace KLS::core
             return;
         }
 
-        // A building that is not yet constructed cannot accept train orders — its command
-        // buttons are shown but disabled until it's Constructed.
         bool commandsLocked = false;
         if (primaryBuildingDef && m_SelectedUnits && !m_SelectedUnits->empty())
         {
             KLSC_Building b;
             if (m_World->getComponent(m_SelectedUnits->front(), b))
-            {
                 commandsLocked = (b.m_BuildState != KLS_BuildingState::Constructed);
-            }
         }
 
         if (primaryBuildingDef)
@@ -282,10 +315,7 @@ namespace KLS::core
                     {
                         if (const KLS_UnitDef* cur = m_Db->GetUnitDef(pq.m_CurrentUnitDefId))
                         {
-                            float pct = (cur->m_BuildTime > 0.0f)
-                                ? (pq.m_Progress / cur->m_BuildTime)
-                                : 0.0f;
-
+                            float pct = (cur->m_BuildTime > 0.0f) ? (pq.m_Progress / cur->m_BuildTime) : 0.0f;
                             ImGui::ProgressBar(std::clamp(pct, 0.0f, 1.0f), ImVec2(200, 12));
                         }
                     }
@@ -302,9 +332,9 @@ namespace KLS::core
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail_width - grid_width);
 
         ImGui::BeginGroup();
+        if (commandsLocked) ImGui::BeginDisabled(true);
 
-        if (commandsLocked)
-            ImGui::BeginDisabled(true);
+        const uint8_t ownerId = PrimaryOwnerId();
 
         int col = 0;
         for (const auto& cmd : *commands)
@@ -321,18 +351,13 @@ namespace KLS::core
                     {
                         imguiTex = cacheIt->second;
                     }
-                    else if (m_Derived->getStatus(
-                        KLS_ASSET_TYPE::KLSAT_TEXTURE_GPU,
-                        cmd.m_IconDerivedUuid) == KLS_ASSET_STATUS::KLSAS_LOADED)
+                    else if (m_Derived->getStatus(KLS_ASSET_TYPE::KLSAT_TEXTURE_GPU, cmd.m_IconDerivedUuid) == KLS_ASSET_STATUS::KLSAS_LOADED)
                     {
-                        if (auto asset = m_Derived->get(
-                            KLS_ASSET_TYPE::KLSAT_TEXTURE_GPU,
-                            cmd.m_IconDerivedUuid))
+                        if (auto asset = m_Derived->get(KLS_ASSET_TYPE::KLSAT_TEXTURE_GPU, cmd.m_IconDerivedUuid))
                         {
                             if (auto gpuTex = std::dynamic_pointer_cast<const KLS_Texture_GPU>(asset))
                             {
                                 ImTextureID token = m_ImGui->registerTexture(gpuTex);
-
                                 if (token != 0)
                                 {
                                     m_GuiResources->m_IconTextureTokens[cmd.m_IconAsset] = token;
@@ -344,28 +369,43 @@ namespace KLS::core
                 }
             }
 
-            bool clicked = false;
+            // Per-button affordability: disable the button if the player can't pay for it.
+            KLS_CostDef cost;
+            const bool hasCost = ResolveCommandCost(cmd, cost);
+            const bool affordable = !hasCost || !m_Players || m_Players->CanAfford(ownerId, cost);
+            const bool disabled = commandsLocked || !affordable;
 
+            if (disabled && !commandsLocked) ImGui::BeginDisabled(true);
+
+            bool clicked = false;
             if (imguiTex != 0)
                 clicked = ImGui::ImageButton(cmd.m_Name.c_str(), imguiTex, ImVec2(button_size, button_size));
             else
                 clicked = ImGui::Button(cmd.m_Name.c_str(), ImVec2(button_size, button_size));
 
-            if (clicked && m_OnCommandClicked)
+            if (disabled && !commandsLocked) ImGui::EndDisabled();
+
+            if (clicked && !disabled && m_OnCommandClicked)
                 m_OnCommandClicked(cmd);
 
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", cmd.m_Tooltip.c_str());
+            {
+                if (hasCost)
+                {
+                    ImGui::SetTooltip("%s\nGold %d  Wood %d  Food %d",
+                        cmd.m_Tooltip.c_str(), cost.m_Gold, cost.m_Wood, cost.m_Food);
+                }
+                else
+                {
+                    ImGui::SetTooltip("%s", cmd.m_Tooltip.c_str());
+                }
+            }
 
             col++;
-
-            if (col % 3 != 0)
-                ImGui::SameLine(0, button_spacing);
+            if (col % 3 != 0) ImGui::SameLine(0, button_spacing);
         }
 
-        if (commandsLocked)
-            ImGui::EndDisabled();
-
+        if (commandsLocked) ImGui::EndDisabled();
         ImGui::EndGroup();
         ImGui::EndChild();
     }

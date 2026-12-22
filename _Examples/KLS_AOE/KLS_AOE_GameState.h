@@ -19,18 +19,48 @@ namespace KLS::core
     // Game state shared between Level_Game, KLS_AOE_GameHud and
     // KLS_AOE_GameDebugOverlay. Plain data — ownership lives on Level_Game.
     // ---------------------------------------------------------------------
+   
     struct KLS_AOE_AssetState
     {
         KLS::core::KLS_AssetId m_SoldierMesh;
         KLS::core::KLS_AssetId m_SoldierMaterial;
         KLS::core::KLS_AssetId m_BuildingMesh;
+        KLS::core::KLS_AssetId m_TreeMesh1;
+        KLS::core::KLS_AssetId m_TreeMesh2;
+        KLS::core::KLS_AssetId m_TreeMesh3;
+        KLS::core::KLS_AssetId m_TreeMesh4;
+        KLS::core::KLS_AssetId m_TreeMesh5;
+        KLS::core::KLS_AssetId m_TreeMesh6;
+        KLS::core::KLS_AssetId m_TreeMesh7;
+        KLS::core::KLS_AssetId m_TreeMesh8;
         KLS::core::KLS_AssetId m_GuiMove;
         std::unordered_map<std::string, KLS::core::KLS_AssetId> m_MeshCache;
     };
-
+   
     struct KLS_AOE_GuiResourceState
     {
         std::unordered_map<KLS::core::KLS_AssetId, ImTextureID> m_IconTextureTokens;
+    };
+
+    enum class KLS_AOE_PlayerKind : uint8_t
+    {
+        Human,
+        AI,
+        Network,   // remote player over a connection — same record, different controller
+    };
+
+    struct KLS_PlayerResources
+    {
+        int32_t m_Gold = 0;
+        int32_t m_Wood = 0;
+        int32_t m_Food = 0;
+    };
+
+    struct KLS_AOE_PlayerState
+    {
+        uint8_t m_PlayerId = 0;
+        KLS_AOE_PlayerKind m_Kind = KLS_AOE_PlayerKind::Human;
+        KLS::core::KLS_PlayerResources m_Resources;   // gold / wood / food
     };
 
     // Short-lived "command ping" — a ring on the terrain at a click position, expands + fades.
