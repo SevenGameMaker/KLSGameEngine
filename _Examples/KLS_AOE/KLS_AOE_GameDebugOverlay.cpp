@@ -341,16 +341,22 @@ namespace KLS::core
         ImVec2 vp_size;
         if (!BuildProjection(vp_mat, vp_size)) return;
 
-        const float half_x = bdef->m_SizeX / 2.0f;
-        const float half_z = bdef->m_SizeZ / 2.0f;
-        const float cx = ghostT.m_Translation[0];
-        const float cz = ghostT.m_Translation[2];
+        // Use the same canonical footprint bounds as placement validation and
+        // occupancy reservation, so the green outline cannot drift from the
+        // cells that will turn red after placement.
+        if (!m_OccupancyMgr || !m_Placement->m_HasGhostPosition) return;
+        const KLS_AABB bounds = m_OccupancyMgr->MakeFootprintBounds(
+            m_Placement->m_GhostPosition, bdef->m_FootprintCellsX, bdef->m_FootprintCellsZ);
+        const float min_x = static_cast<float>(bounds.m_min.m_x) / COORD_SCALE;
+        const float max_x = static_cast<float>(bounds.m_max.m_x + 1) / COORD_SCALE;
+        const float min_z = static_cast<float>(bounds.m_min.m_z) / COORD_SCALE;
+        const float max_z = static_cast<float>(bounds.m_max.m_z + 1) / COORD_SCALE;
 
         glm::vec3 corners[4] = {
-            { cx - half_x, SampleTerrainHeight(cx - half_x, cz - half_z), cz - half_z },
-            { cx + half_x, SampleTerrainHeight(cx + half_x, cz - half_z), cz - half_z },
-            { cx + half_x, SampleTerrainHeight(cx + half_x, cz + half_z), cz + half_z },
-            { cx - half_x, SampleTerrainHeight(cx - half_x, cz + half_z), cz + half_z }
+            { min_x, SampleTerrainHeight(min_x, min_z), min_z },
+            { max_x, SampleTerrainHeight(max_x, min_z), min_z },
+            { max_x, SampleTerrainHeight(max_x, max_z), max_z },
+            { min_x, SampleTerrainHeight(min_x, max_z), max_z }
         };
 
         ImVec2 screen_corners[4];
@@ -557,19 +563,17 @@ namespace KLS::core
 
         for (KLS_Entity entity : *m_SelectedUnits)
         {
-            // Find the Patrol order in this unit's stack. It lives at the bottom
-            // while a leg is in progress; Enter_Patrol re-pushes it each leg.
+            KLSC_UnitCommand command;
             KLSC_UnitCommandStack stack;
-            if (!m_World->getComponent(entity, stack)) continue;
+            if (!m_World->getComponent(entity, command) || !m_World->getComponent(entity, stack)) continue;
 
             const KLS_UnitOrder* patrol = nullptr;
-            for (uint8_t i = 0; i < stack.m_Count; ++i)
+            if (command.m_HasOrder && command.m_CurrentOrder.m_Type == KLS_UnitOrder::Type::Patrol)
+                patrol = &command.m_CurrentOrder;
+            for (uint8_t i = 0; !patrol && i < stack.m_Count; ++i)
             {
                 if (stack.m_Pending[i].m_Type == KLS_UnitOrder::Type::Patrol)
-                {
                     patrol = &stack.m_Pending[i];
-                    break;
-                }
             }
             if (!patrol) continue;
 

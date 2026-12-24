@@ -13,10 +13,39 @@ namespace KLS
 
     KLS_OccupancyManager::~KLS_OccupancyManager() {}
 
+    KLS_AABB KLS_OccupancyManager::MakeFootprintBounds(const KLS_WorldPos& anchor, int32_t cells_x, int32_t cells_z) const
+    {
+        cells_x = (std::max)(cells_x, 1);
+        cells_z = (std::max)(cells_z, 1);
+
+        int32_t anchor_x = 0, anchor_z = 0;
+        m_grid.WorldToCell(anchor, anchor_x, anchor_z);
+        // The anchor is the snapped world-space center used by the placement
+        // preview. Even-sized footprints must extend equally around that
+        // anchor (e.g. 8 cells => anchor - 4 through anchor + 4), rather than
+        // being biased one cell toward the positive axis.
+        const int32_t min_cell_x = anchor_x - cells_x / 2;
+        const int32_t min_cell_z = anchor_z - cells_z / 2;
+
+        KLS_WorldPos min_world, ignored_max;
+        m_grid.CellToWorld(min_cell_x, min_cell_z, min_world, ignored_max);
+
+        KLS_AABB bounds;
+        bounds.m_min = min_world;
+        bounds.m_max = KLS_WorldPos(
+            min_world.m_x + static_cast<int64_t>(cells_x) * m_grid.GetCellWidth() - 1,
+            0,
+            min_world.m_z + static_cast<int64_t>(cells_z) * m_grid.GetCellDepth() - 1);
+        return bounds;
+    }
+
     bool KLS_OccupancyManager::CheckAABBOverlap(const KLS_AABB& a, const KLS_AABB& b) const
     {
-        return (a.m_min.m_x <= b.m_max.m_x && a.m_max.m_x >= b.m_min.m_x &&
-            a.m_min.m_z <= b.m_max.m_z && a.m_max.m_z >= b.m_min.m_z);
+        // AABBs that only meet at a cell boundary do not overlap. The occupancy
+        // grid uses half-open cell ranges, so counting touching edges here would
+        // visually and logically mark the neighboring cells as occupied as well.
+        return (a.m_min.m_x < b.m_max.m_x && a.m_max.m_x > b.m_min.m_x &&
+            a.m_min.m_z < b.m_max.m_z && a.m_max.m_z > b.m_min.m_z);
     }
 
     void KLS_OccupancyManager::GetCoveredCells(const KLS_AABB& bounds, std::vector<KLS_GridCell>& out_cells) const

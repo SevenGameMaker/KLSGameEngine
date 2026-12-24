@@ -95,6 +95,8 @@ namespace KLS::core
         bool m_IsActive = false;
         uint32_t m_BuildingDefId = 0;
         KLS::core::KLS_Entity m_GhostEntity = {};
+        KLS::KLS_WorldPos m_GhostPosition = {};
+        bool m_HasGhostPosition = false;
         float m_GhostValidity = 0.0f;
     };
 

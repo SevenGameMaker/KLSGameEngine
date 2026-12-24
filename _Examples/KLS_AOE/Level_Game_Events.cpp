@@ -102,7 +102,8 @@ namespace KLS
 
             if (ImGui::GetIO().WantCaptureMouse) return KLS_Level::onLMouseReleased(e);
 
-            if (m_BuildingPlacement.m_IsActive) { return HandleBuildingPlacementClick(); }
+            if (m_BuildingPlacement.m_IsActive)
+                return HandleBuildingPlacementClick();
             if (m_PatrolPlacement.m_IsActive) { return HandlePatrolPlacementClick(); }
 
             // --- Attack targeting: pick entity under cursor ---
@@ -414,50 +415,50 @@ namespace KLS
                     {
                         hit_pos.m_x = KLS::KLS_FloorDiv(hit_pos.m_x, KLS::COORD_SCALE) * KLS::COORD_SCALE;
                         hit_pos.m_z = KLS::KLS_FloorDiv(hit_pos.m_z, KLS::COORD_SCALE) * KLS::COORD_SCALE;
-
-                        if (!m_BuildingPlacement.m_GhostEntity.isValid())
-                        {
-                            m_BuildingPlacement.m_GhostEntity = bw->createEntity("ghost_building");
-                            const KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
-                            KLSC_Mesh m;
-                            m.m_MeshAsset = GetMeshAsset(bdef->m_MeshPath);
-                            m.m_MaterialAsset = m_Assets.m_SoldierMaterial;
-                            bw->setComponent(m_BuildingPlacement.m_GhostEntity, m);
-
-                            KLSC_Transform t;
-                            bw->setComponent(m_BuildingPlacement.m_GhostEntity, t);
-
-                            KLSC_TransformOffset off;
-                            off.m_Offset[0] = bdef->m_ModelOffsetX;
-                            off.m_Offset[1] = bdef->m_ModelOffsetY;
-                            off.m_Offset[2] = bdef->m_ModelOffsetZ;
-                            bw->setComponent(m_BuildingPlacement.m_GhostEntity, off);
-                        }
-
-                        KLSC_Transform t;
-                        if (bw->getComponent(m_BuildingPlacement.m_GhostEntity, t))
-                        {
-                            const KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
-                            t.m_Translation[0] = static_cast<float>(hit_pos.m_x) / KLS::COORD_SCALE;
-                            t.m_Translation[1] = GetTerrainHeight(t.m_Translation[0], static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE);
-                            t.m_Translation[2] = static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE;
-                            t.m_Scale[0] = bdef->m_ModelScale;
-                            t.m_Scale[1] = bdef->m_ModelScale;
-                            t.m_Scale[2] = bdef->m_ModelScale;
-                            bw->setComponent(m_BuildingPlacement.m_GhostEntity, t);
-
-                            m_Input.m_HoveredCellX = static_cast<int32_t>(std::floor(t.m_Translation[0]));
-                            m_Input.m_HoveredCellZ = static_cast<int32_t>(std::floor(t.m_Translation[2]));
-                            m_Input.m_HasHoveredCell = true;
-                        }
+                        m_BuildingPlacement.m_GhostPosition = hit_pos;
+                        m_BuildingPlacement.m_HasGhostPosition = true;
 
                         const KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
-                        int64_t half_x = (static_cast<int64_t>(bdef->m_SizeX) * KLS::COORD_SCALE) / 2;
-                        int64_t half_z = (static_cast<int64_t>(bdef->m_SizeZ) * KLS::COORD_SCALE) / 2;
+                        if (!bdef) return KLS_FAILURE;
+                        if (!m_BuildingPlacement.m_GhostEntity.isValid())
+                            m_BuildingPlacement.m_GhostEntity = bw->createEntity("ghost_building");
 
-                        KLS::KLS_AABB bounds;
-                        bounds.m_min = KLS::KLS_WorldPos(hit_pos.m_x - half_x, 0, hit_pos.m_z - half_z);
-                        bounds.m_max = KLS::KLS_WorldPos(hit_pos.m_x + half_x, 0, hit_pos.m_z + half_z);
+                        KLSC_Mesh ghostMesh;
+                        ghostMesh.m_MeshAsset = GetMeshAsset(bdef->m_MeshPath);
+                        ghostMesh.m_MaterialAsset = m_Assets.m_SoldierMaterial;
+                        bw->setComponent(m_BuildingPlacement.m_GhostEntity, ghostMesh);
+
+                        KLSC_Transform ghostTransform;
+                        bw->getComponent(m_BuildingPlacement.m_GhostEntity, ghostTransform);
+                        ghostTransform.m_Translation[0] = static_cast<float>(hit_pos.m_x) / KLS::COORD_SCALE;
+                        ghostTransform.m_Translation[1] = GetTerrainHeight(
+                            ghostTransform.m_Translation[0], static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE);
+                        ghostTransform.m_Translation[2] = static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE;
+                        ghostTransform.m_Rotation = { 0.0f, 0.0f, 0.0f, 1.0f };
+                        ghostTransform.m_Scale = { bdef->m_ModelScale.x, bdef->m_ModelScale.y, bdef->m_ModelScale.z };
+
+                        KLSC_TransformOffset ghostOffset;
+                        ghostOffset.m_PositionOffset = { bdef->m_ModelPositionOffset.x,
+                            bdef->m_ModelPositionOffset.y, bdef->m_ModelPositionOffset.z };
+                        ghostOffset.m_RotationOffset = { bdef->m_ModelRotationOffset.x,
+                            bdef->m_ModelRotationOffset.y, bdef->m_ModelRotationOffset.z };
+                        ghostOffset.m_ScaleOffset = { bdef->m_ModelScaleOffset.x,
+                            bdef->m_ModelScaleOffset.y, bdef->m_ModelScaleOffset.z };
+
+                        KLSC_Building previewBuilding;
+                        // Preview the completed size; a placed building starts at Site scale and grows to this.
+                        previewBuilding.m_BuildState = KLS_BuildingState::Constructed;
+                        KLS_CommandSystem::WriteBuildingVisualScale(
+                            previewBuilding, ghostTransform, ghostOffset, *bdef);
+                        bw->setComponent(m_BuildingPlacement.m_GhostEntity, ghostTransform);
+                        bw->setComponent(m_BuildingPlacement.m_GhostEntity, ghostOffset);
+
+                        m_Input.m_HoveredCellX = static_cast<int32_t>(std::floor(ghostTransform.m_Translation[0]));
+                        m_Input.m_HoveredCellZ = static_cast<int32_t>(std::floor(ghostTransform.m_Translation[2]));
+                        m_Input.m_HasHoveredCell = true;
+
+                        const KLS::KLS_AABB bounds = m_OccupancyMgr->MakeFootprintBounds(
+                            hit_pos, bdef->m_FootprintCellsX, bdef->m_FootprintCellsZ);
 
                         const KLS::KLS_PlacementQuery placement = MakePlacementQuery();
                         const KLS::KLS_PlacementResult placementResult = placement.TestFootprint(bounds);
@@ -479,7 +480,15 @@ namespace KLS
                     else
                     {
                         m_Input.m_HasHoveredCell = false;
+                        m_BuildingPlacement.m_HasGhostPosition = false;
+                        m_BuildingPlacement.m_GhostValidity = 0.0f;
                     }
+                }
+                else
+                {
+                    m_Input.m_HasHoveredCell = false;
+                    m_BuildingPlacement.m_HasGhostPosition = false;
+                    m_BuildingPlacement.m_GhostValidity = 0.0f;
                 }
                 return true;
             }
@@ -522,36 +531,29 @@ namespace KLS
             const bool append = KLS_EventHandler::IsKeyPressed(KLS_KEYCODE::KEY_LEFT_SHIFT)
                 || KLS_EventHandler::IsKeyPressed(KLS_KEYCODE::KEY_RIGHT_SHIFT);
 
-            if (m_BuildingPlacement.m_GhostEntity.isValid() && m_BuildingPlacement.m_GhostValidity > 0.5f)
+            if (m_BuildingPlacement.m_GhostEntity.isValid() && m_BuildingPlacement.m_HasGhostPosition &&
+                m_BuildingPlacement.m_GhostValidity > 0.5f)
             {
-                KLSC_Transform ghostT;
-                if (getECSWorld()->getComponent(m_BuildingPlacement.m_GhostEntity, ghostT))
+                const float x = static_cast<float>(m_BuildingPlacement.m_GhostPosition.m_x) / KLS::COORD_SCALE;
+                const float z = static_cast<float>(m_BuildingPlacement.m_GhostPosition.m_z) / KLS::COORD_SCALE;
+                const KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
+                if (bdef)
                 {
-                    float x = ghostT.m_Translation[0];
-                    float z = ghostT.m_Translation[2];
-
-                    const KLS_BuildingDef* bdef = m_Db->GetBuildingDef(m_BuildingPlacement.m_BuildingDefId);
-                    if (bdef)
+                    uint8_t ownerId = m_LocalPlayerId;
+                    if (!m_SelectedUnits.empty())
                     {
-                        uint8_t ownerId = m_LocalPlayerId;
-                        if (!m_SelectedUnits.empty())
-                        {
-                            KLSC_PlayerOwner o;
-                            if (getECSWorld()->getComponent(m_SelectedUnits.front(), o))
-                                ownerId = o.m_PlayerId;
-                        }
+                        KLSC_PlayerOwner o;
+                        if (getECSWorld()->getComponent(m_SelectedUnits.front(), o))
+                            ownerId = o.m_PlayerId;
+                    }
 
-                        KLS_INFO("Placing {0} at {1}, {2}", bdef->m_Name, x, z);
-                        KLS_Entity building = placeBuilding(bdef->m_Name, x, z, ownerId);
-                        if (building.isValid())
-                        {
-                            m_CmdSys->QueueBuildCommand(m_SelectedUnits, building, append);
-
-                            const KLS::KLS_WorldPos placePos(
-                                static_cast<int64_t>(x * KLS::COORD_SCALE), 0,
-                                static_cast<int64_t>(z * KLS::COORD_SCALE));
-                            SpawnCommandPing(placePos, IM_COL32(80, 160, 255, 255));
-                        }
+                    KLS_INFO("Placing {0} at {1}, {2}", bdef->m_Name, x, z);
+                    KLS_Entity building = placeBuilding(
+                        bdef->m_Name, m_BuildingPlacement.m_GhostPosition, ownerId);
+                    if (building.isValid())
+                    {
+                        m_CmdSys->QueueBuildCommand(m_SelectedUnits, building, append);
+                        SpawnCommandPing(m_BuildingPlacement.m_GhostPosition, IM_COL32(80, 160, 255, 255));
                     }
                 }
             }
@@ -566,6 +568,7 @@ namespace KLS
                 getECSWorld()->destroyEntity(m_BuildingPlacement.m_GhostEntity);
                 m_BuildingPlacement.m_GhostEntity = {};
             }
+            m_BuildingPlacement.m_HasGhostPosition = false;
             return true;
         }
 

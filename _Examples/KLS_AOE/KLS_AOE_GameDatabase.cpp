@@ -7,11 +7,40 @@
 #include <fstream>
 #include <sstream>
 #include <filesystem>
+#include <algorithm>
 
 using json = nlohmann::json;
 
 namespace KLS::core
 {
+    namespace
+    {
+        void ApplyModelRenderSettings(const json& value, KLSI_Definition& def)
+        {
+            // Keep compatibility with the old uniform scale and offset keys.
+            if (value.contains("model_scale")) def.m_ModelScale = glm::vec3(value["model_scale"].get<float>());
+            if (value.contains("model_scale_x")) def.m_ModelScale.x = value["model_scale_x"].get<float>();
+            if (value.contains("model_scale_y")) def.m_ModelScale.y = value["model_scale_y"].get<float>();
+            if (value.contains("model_scale_z")) def.m_ModelScale.z = value["model_scale_z"].get<float>();
+            if (value.contains("offset_x")) def.m_ModelPositionOffset.x = value["offset_x"].get<float>();
+            if (value.contains("offset_y")) def.m_ModelPositionOffset.y = value["offset_y"].get<float>();
+            if (value.contains("offset_z")) def.m_ModelPositionOffset.z = value["offset_z"].get<float>();
+            if (value.contains("model_position_offset_x")) def.m_ModelPositionOffset.x = value["model_position_offset_x"].get<float>();
+            if (value.contains("model_position_offset_y")) def.m_ModelPositionOffset.y = value["model_position_offset_y"].get<float>();
+            if (value.contains("model_position_offset_z")) def.m_ModelPositionOffset.z = value["model_position_offset_z"].get<float>();
+            if (value.contains("model_rotation_offset_x")) def.m_ModelRotationOffset.x = value["model_rotation_offset_x"].get<float>();
+            if (value.contains("model_rotation_offset_y")) def.m_ModelRotationOffset.y = value["model_rotation_offset_y"].get<float>();
+            if (value.contains("model_rotation_offset_z")) def.m_ModelRotationOffset.z = value["model_rotation_offset_z"].get<float>();
+            if (value.contains("model_scale_offset_x")) def.m_ModelScaleOffset.x = value["model_scale_offset_x"].get<float>();
+            if (value.contains("model_scale_offset_y")) def.m_ModelScaleOffset.y = value["model_scale_offset_y"].get<float>();
+            if (value.contains("model_scale_offset_z")) def.m_ModelScaleOffset.z = value["model_scale_offset_z"].get<float>();
+
+            if (value.contains("footprint_cells_x")) def.m_FootprintCellsX = (std::max)(1, value["footprint_cells_x"].get<int32_t>());
+            else if (value.contains("size_x")) def.m_FootprintCellsX = (std::max)(1, value["size_x"].get<int32_t>());
+            if (value.contains("footprint_cells_z")) def.m_FootprintCellsZ = (std::max)(1, value["footprint_cells_z"].get<int32_t>());
+            else if (value.contains("size_z")) def.m_FootprintCellsZ = (std::max)(1, value["size_z"].get<int32_t>());
+        }
+    }
     KLS_GameDatabase::KLS_GameDatabase()
     {
         InitializeDefaults();
@@ -46,28 +75,39 @@ namespace KLS::core
     {
         // --- Town Center ---
         KLS_BuildingDef tc;
-        tc.m_SizeX = 6; tc.m_SizeZ = 6; tc.m_MaxHealth = 1500;
-        tc.m_MeshPath = "Meshes/hut7.obj"; tc.m_ModelScale = 0.1f;
-        tc.m_BuildTime = 15.0f;
+        tc.m_MeshPath = "Meshes/hut7.obj";
         tc.m_Cost = { 0, 275, 0 };
+        tc.m_BuildTime = 15.0f;
+        tc.m_MaxHealth = 1500;
         tc.m_AcceptsResources = 0b111;
+            tc.m_ModelScale = glm::vec3(0.1f, 0.1f, 0.1f);
+            tc.m_SizeX = 8;
+            tc.m_SizeZ = 4; 
+            tc.m_ModelPositionOffset = glm::vec3(0.0f, 0.0f, 0.0f);
+            tc.m_FootprintCellsX = tc.m_SizeX; tc.m_FootprintCellsZ = tc.m_SizeZ;
         tc.m_Commands.push_back({ KLS_CommandType::Train, "Train Worker", "Train a worker", "",{}, "", "Worker" });
         m_Registry.Register<KLS_BuildingDef>("TownCenter", tc);
 
         // --- Barracks ---
         KLS_BuildingDef barracks;
-        barracks.m_SizeX = 4; barracks.m_SizeZ = 4; barracks.m_MaxHealth = 1000;
-        barracks.m_MeshPath = "Meshes/hut5.obj"; barracks.m_ModelScale = 0.1f;
-        barracks.m_BuildTime = 10.0f;
+        barracks.m_MeshPath = "Meshes/hut5.obj";
         barracks.m_Cost = { 0, 150, 0 };
+        barracks.m_BuildTime = 10.0f;
+		barracks.m_MaxHealth = 1000;
         barracks.m_AcceptsResources = 0;
+            barracks.m_ModelScale = glm::vec3(0.1f, 0.1f, 0.1f);
+            barracks.m_SizeX = 4;
+            barracks.m_SizeZ = 4; 
+            barracks.m_ModelPositionOffset = glm::vec3(0.0f, 0.0f, 1.0f);
+            barracks.m_FootprintCellsX = barracks.m_SizeX; barracks.m_FootprintCellsZ = barracks.m_SizeZ;
         barracks.m_Commands.push_back({ KLS_CommandType::Train, "Train Soldier", "Train a soldier", "",{}, "", "Soldier" });
         m_Registry.Register<KLS_BuildingDef>("Barracks", barracks);
 
         // --- Lumber Mill (wood drop-off) ---
         KLS_BuildingDef lumberMill;
         lumberMill.m_SizeX = 3; lumberMill.m_SizeZ = 3; lumberMill.m_MaxHealth = 600;
-        lumberMill.m_MeshPath = "Meshes/hut5.obj"; lumberMill.m_ModelScale = 0.1f;
+        lumberMill.m_FootprintCellsX = 3; lumberMill.m_FootprintCellsZ = 3;
+        lumberMill.m_MeshPath = "Meshes/hut5.obj"; lumberMill.m_ModelScale = glm::vec3(0.1f, 0.1f, 0.1f);
         lumberMill.m_BuildTime = 10.0f;
         lumberMill.m_Cost = { 0, 100, 0 };
         lumberMill.m_AcceptsResources = 0b010;
@@ -76,7 +116,8 @@ namespace KLS::core
         // --- Gold Mine (gold drop-off) ---
         KLS_BuildingDef goldMine;
         goldMine.m_SizeX = 3; goldMine.m_SizeZ = 3; goldMine.m_MaxHealth = 600;
-        goldMine.m_MeshPath = "Meshes/hut5.obj"; goldMine.m_ModelScale = 0.1f;
+        goldMine.m_FootprintCellsX = 3; goldMine.m_FootprintCellsZ = 3;
+        goldMine.m_MeshPath = "Meshes/hut5.obj"; goldMine.m_ModelScale = glm::vec3(0.1f, 0.1f, 0.1f);
         goldMine.m_BuildTime = 10.0f;
         goldMine.m_Cost = { 0, 100, 0 };
         goldMine.m_AcceptsResources = 0b001;
@@ -85,7 +126,8 @@ namespace KLS::core
         // --- Mill (food drop-off) ---
         KLS_BuildingDef mill;
         mill.m_SizeX = 3; mill.m_SizeZ = 3; mill.m_MaxHealth = 600;
-        mill.m_MeshPath = "Meshes/hut7.obj"; mill.m_ModelScale = 0.1f;
+        mill.m_FootprintCellsX = 3; mill.m_FootprintCellsZ = 3;
+        mill.m_MeshPath = "Meshes/hut7.obj"; mill.m_ModelScale = glm::vec3(0.1f, 0.1f, 0.1f);
         mill.m_BuildTime = 10.0f;
         mill.m_Cost = { 0, 100, 0 };
         mill.m_AcceptsResources = 0b100;
@@ -94,7 +136,8 @@ namespace KLS::core
         // --- Farm (food source — infinite, worked by a gatherer) ---
         KLS_BuildingDef farm;
         farm.m_SizeX = 3; farm.m_SizeZ = 3; farm.m_MaxHealth = 400;
-        farm.m_MeshPath = "Meshes/hut7.obj"; farm.m_ModelScale = 0.1f;
+        farm.m_FootprintCellsX = 3; farm.m_FootprintCellsZ = 3;
+        farm.m_MeshPath = "Meshes/hut7.obj"; farm.m_ModelScale = glm::vec3(0.1f, 0.1f, 0.1f);
         farm.m_BuildTime = 8.0f;
         farm.m_Cost = { 0, 60, 0 };
         farm.m_AcceptsResources = 0;
@@ -108,7 +151,7 @@ namespace KLS::core
         worker.m_Radius = 0.4f;
         worker.m_SightRadius = 8.0f;
         worker.m_MeshPath = "Meshes/sphere.obj";
-        worker.m_ModelScale = 1.0f;
+        worker.m_ModelScale = glm::vec3(1.0f, 1.0f, 1.0f);
         worker.m_GatherRate = 1.0f;
         worker.m_CarryCapacity = 3.0f;
         worker.m_MoveProfile = { 1.05f, 5.0f, 1.0f, 5.0f };
@@ -129,7 +172,7 @@ namespace KLS::core
         soldier.m_Radius = 0.5f;
         soldier.m_SightRadius = 12.0f;
         soldier.m_MeshPath = "Meshes/cone.obj";
-        soldier.m_ModelScale = 1.0f;
+        soldier.m_ModelScale = glm::vec3(1.0f, 1.0f, 1.0f);
         soldier.m_GatherRate = 0.0f;        // soldiers do not gather
         soldier.m_CarryCapacity = 0.0f;
         soldier.m_MoveProfile = { 1.05f, 5.0f, 1.0f, 5.0f };
@@ -155,9 +198,12 @@ namespace KLS::core
     "Meshes/Trees/Tree5.obj", "Meshes/Trees/Tree6.obj", "Meshes/Trees/Tree7.obj", "Meshes/Trees/Tree8.obj"
         };
 
-        tree.m_ModelScale = .250f;
+        tree.m_ModelScale = glm::vec3(.250f, .250f, .250f);
         tree.m_SizeX = 1;
         tree.m_SizeZ = 1;
+        tree.m_FootprintCellsX = 1;
+        tree.m_FootprintCellsZ = 1;
+		tree.m_ModelPositionOffset = glm::vec3(0.5f, 0.0f, 0.5f);
         m_Registry.Register<KLS_ResourceDef>("Tree", tree);
 
         // --- Gold Vein (resource node, was "GoldMine") ---
@@ -165,8 +211,10 @@ namespace KLS::core
         gold.m_ResourceType = KLS_ResourceType::Gold;
         gold.m_MaxAmount = 1000;
         gold.m_MeshPath = "Meshes/hut5.obj";
-        gold.m_ModelScale = 0.1f;
-        gold.m_SizeX = 3; gold.m_SizeZ = 3;
+        gold.m_ModelScale = glm::vec3(0.1f, 0.1f, 0.1f);
+        gold.m_SizeX = 4; gold.m_SizeZ = 4;
+        gold.m_FootprintCellsX = gold.m_SizeX; gold.m_FootprintCellsZ = gold.m_SizeZ;
+        gold.m_ModelPositionOffset = glm::vec3(0.0f, 0.0f, 1.0f);
         m_Registry.Register<KLS_ResourceDef>("GoldVein", gold);
     }
 
@@ -243,10 +291,7 @@ namespace KLS::core
                 if (const KLS_UnitDef* existing = m_Registry.FindByName<KLS_UnitDef>(key))
                     unit = *existing;
 
-                if (val.contains("model_scale")) unit.m_ModelScale = val["model_scale"];
-                if (val.contains("offset_x")) unit.m_ModelOffsetX = val["offset_x"];
-                if (val.contains("offset_y")) unit.m_ModelOffsetY = val["offset_y"];
-                if (val.contains("offset_z")) unit.m_ModelOffsetZ = val["offset_z"];
+                ApplyModelRenderSettings(val, unit);
                 if (val.contains("max_health")) unit.m_MaxHealth = val["max_health"];
                 if (val.contains("move_speed")) unit.m_MoveSpeed = val["move_speed"];
                 if (val.contains("radius")) unit.m_Radius = val["radius"];
@@ -272,10 +317,7 @@ namespace KLS::core
                 if (const KLS_BuildingDef* existing = m_Registry.FindByName<KLS_BuildingDef>(key))
                     bld = *existing;
 
-                if (val.contains("model_scale")) bld.m_ModelScale = val["model_scale"];
-                if (val.contains("offset_x")) bld.m_ModelOffsetX = val["offset_x"];
-                if (val.contains("offset_y")) bld.m_ModelOffsetY = val["offset_y"];
-                if (val.contains("offset_z")) bld.m_ModelOffsetZ = val["offset_z"];
+                ApplyModelRenderSettings(val, bld);
                 if (val.contains("size_x")) bld.m_SizeX = val["size_x"];
                 if (val.contains("size_z")) bld.m_SizeZ = val["size_z"];
                 if (val.contains("max_health")) bld.m_MaxHealth = val["max_health"];
@@ -297,10 +339,7 @@ namespace KLS::core
                 if (const KLS_ResourceDef* existing = m_Registry.FindByName<KLS_ResourceDef>(key))
                     res = *existing;
 
-                if (val.contains("model_scale")) res.m_ModelScale = val["model_scale"];
-                if (val.contains("offset_x")) res.m_ModelOffsetX = val["offset_x"];
-                if (val.contains("offset_y")) res.m_ModelOffsetY = val["offset_y"];
-                if (val.contains("offset_z")) res.m_ModelOffsetZ = val["offset_z"];
+                ApplyModelRenderSettings(val, res);
                 if (val.contains("size_x")) res.m_SizeX = val["size_x"];
                 if (val.contains("size_z")) res.m_SizeZ = val["size_z"];
                 if (val.contains("max_amount")) res.m_MaxAmount = val["max_amount"];
@@ -348,3 +387,4 @@ namespace KLS::core
         return m_Registry.FindByName<KLS_ResourceDef>(name);
     }
 }
+

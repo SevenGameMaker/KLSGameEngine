@@ -87,7 +87,8 @@ namespace KLS
             bool spawnUnit(const std::string& typeName);
             KLS::core::KLS_Entity spawnUnitAt(const std::string& typeName, float x, float z, uint8_t ownerId);
             void spawnResourceNode(const std::string& typeName, float x, float z);
-            KLS::core::KLS_Entity placeBuilding(const std::string& typeName, float x, float z, uint8_t ownerId);
+            KLS::core::KLS_Entity placeBuilding(const std::string& typeName,
+                const KLS::KLS_WorldPos& buildPos, uint8_t ownerId);
 
             void spawnTerrainVisuals();
             float GetTerrainHeight(float x, float z) const;

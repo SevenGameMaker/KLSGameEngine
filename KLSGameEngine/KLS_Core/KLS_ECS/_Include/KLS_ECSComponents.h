@@ -25,10 +25,14 @@ namespace KLS::core
         std::array<float, 3> m_Scale{ 1.0f, 1.0f, 1.0f };
     };
 
-	struct KLSC_TransformOffset final
-	{
-		std::array<float, 3> m_Offset{ 0.0f, 0.0f, 0.0f };
-	};
+    // Optional render-only model-space correction. Position and scale offsets are
+    // additive; rotation offsets are XYZ Euler radians composed in model space.
+    struct KLSC_TransformOffset final
+    {
+        std::array<float, 3> m_PositionOffset{ 0.0f, 0.0f, 0.0f };
+        std::array<float, 3> m_RotationOffset{ 0.0f, 0.0f, 0.0f };
+        std::array<float, 3> m_ScaleOffset{ 0.0f, 0.0f, 0.0f };
+    };
 
     // Opt-in constant angular velocity, integrated by a scene rotation system.
     struct KLSC_Rotate final
@@ -285,4 +289,5 @@ namespace KLS::core
 #undef KLS_ECS_REFLECT_U64
 #undef KLS_ECS_REFLECTION_END
 }
+
 

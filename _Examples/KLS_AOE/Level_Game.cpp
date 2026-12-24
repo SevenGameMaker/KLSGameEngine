@@ -358,8 +358,18 @@ namespace KLS
             if (cmd.m_Type == KLS::core::KLS_CommandType::Build)
             {
                 disarm_modes();
+                const uint32_t buildingDefId = m_Db->HashString(cmd.m_TargetBuildingName);
+                if (m_BuildingPlacement.m_GhostEntity.isValid() &&
+                    m_BuildingPlacement.m_BuildingDefId != buildingDefId)
+                {
+                    if (auto* world = getECSWorld())
+                        world->destroyEntity(m_BuildingPlacement.m_GhostEntity);
+                    m_BuildingPlacement.m_GhostEntity = {};
+                    m_BuildingPlacement.m_HasGhostPosition = false;
+                }
                 m_BuildingPlacement.m_IsActive = true;
-                m_BuildingPlacement.m_BuildingDefId = m_Db->HashString(cmd.m_TargetBuildingName);
+                m_BuildingPlacement.m_BuildingDefId = buildingDefId;
+                m_BuildingPlacement.m_HasGhostPosition = false;
                 KLS_INFO("Entering Build Mode for {0}", cmd.m_TargetBuildingName);
             }
             else if (cmd.m_Type == KLS::core::KLS_CommandType::Stop)

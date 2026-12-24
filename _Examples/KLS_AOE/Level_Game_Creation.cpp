@@ -110,9 +110,9 @@ namespace KLS
             t.m_Translation[0] = x;
             t.m_Translation[1] = y;
             t.m_Translation[2] = z;
-            t.m_Scale[0] = def->m_ModelScale;
-            t.m_Scale[1] = def->m_ModelScale;
-            t.m_Scale[2] = def->m_ModelScale;
+            t.m_Scale[0] = def->m_ModelScale.x;
+            t.m_Scale[1] = def->m_ModelScale.y;
+            t.m_Scale[2] = def->m_ModelScale.z;
 
             KLSC_Mesh m;
             // Enemy soldiers use cube.obj so they're visually distinct in testing.
@@ -137,9 +137,15 @@ namespace KLS
             cmd.m_State = KLS_UnitState::Idle;
 
             KLSC_TransformOffset off;
-            off.m_Offset[0] = def->m_ModelOffsetX;
-            off.m_Offset[1] = def->m_ModelOffsetY;
-            off.m_Offset[2] = def->m_ModelOffsetZ;
+            off.m_PositionOffset[0] = def->m_ModelPositionOffset.x;
+            off.m_PositionOffset[1] = def->m_ModelPositionOffset.y;
+            off.m_PositionOffset[2] = def->m_ModelPositionOffset.z;
+            off.m_RotationOffset[0] = def->m_ModelRotationOffset.x;
+            off.m_RotationOffset[1] = def->m_ModelRotationOffset.y;
+            off.m_RotationOffset[2] = def->m_ModelRotationOffset.z;
+            off.m_ScaleOffset[0] = def->m_ModelScaleOffset.x;
+            off.m_ScaleOffset[1] = def->m_ModelScaleOffset.y;
+            off.m_ScaleOffset[2] = def->m_ModelScaleOffset.z;
 
             KLSC_PickBounds pb;
             const float pick_r = std::max(def->m_Radius, 0.3f);
@@ -219,14 +225,20 @@ namespace KLS
             t.m_Translation[0] = x;
             t.m_Translation[1] = y;
             t.m_Translation[2] = z;
-            t.m_Scale[0] = def->m_ModelScale;
-            t.m_Scale[1] = def->m_ModelScale;
-            t.m_Scale[2] = def->m_ModelScale;
+            t.m_Scale[0] = def->m_ModelScale.x;
+            t.m_Scale[1] = def->m_ModelScale.y;
+            t.m_Scale[2] = def->m_ModelScale.z;
 
             KLSC_TransformOffset off;
-            off.m_Offset[0] = def->m_ModelOffsetX;
-            off.m_Offset[1] = def->m_ModelOffsetY;
-            off.m_Offset[2] = def->m_ModelOffsetZ;
+            off.m_PositionOffset[0] = def->m_ModelPositionOffset.x;
+            off.m_PositionOffset[1] = def->m_ModelPositionOffset.y;
+            off.m_PositionOffset[2] = def->m_ModelPositionOffset.z;
+            off.m_RotationOffset[0] = def->m_ModelRotationOffset.x;
+            off.m_RotationOffset[1] = def->m_ModelRotationOffset.y;
+            off.m_RotationOffset[2] = def->m_ModelRotationOffset.z;
+            off.m_ScaleOffset[0] = def->m_ModelScaleOffset.x;
+            off.m_ScaleOffset[1] = def->m_ModelScaleOffset.y;
+            off.m_ScaleOffset[2] = def->m_ModelScaleOffset.z;
 
             KLSC_Mesh m;
             std::string meshPath = def->m_MeshPath;
@@ -244,14 +256,11 @@ namespace KLS
             node.m_RemainingAmount = static_cast<float>(def->m_MaxAmount);
 
             {
-                const int64_t cx = static_cast<int64_t>(x * KLS::COORD_SCALE);
-                const int64_t cz = static_cast<int64_t>(z * KLS::COORD_SCALE);
-                const int64_t half_x = (static_cast<int64_t>(def->m_SizeX) * KLS::COORD_SCALE) / 2;
-                const int64_t half_z = (static_cast<int64_t>(def->m_SizeZ) * KLS::COORD_SCALE) / 2;
-
-                KLS::KLS_AABB occ;
-                occ.m_min = KLS::KLS_WorldPos(cx - half_x, 0, cz - half_z);
-                occ.m_max = KLS::KLS_WorldPos(cx + half_x, 0, cz + half_z);
+                const KLS::KLS_WorldPos resourcePos(
+                    static_cast<int64_t>(std::llround(static_cast<double>(x) * KLS::COORD_SCALE)), 0,
+                    static_cast<int64_t>(std::llround(static_cast<double>(z) * KLS::COORD_SCALE)));
+                const KLS::KLS_AABB occ = m_OccupancyMgr->MakeFootprintBounds(
+                    resourcePos, def->m_FootprintCellsX, def->m_FootprintCellsZ);
 
                 node.m_OccupancyReservation = m_OccupancyMgr->Reserve(
                     KLS::KLS_EntityHandle(m_NextEntityId++, 1), occ, 0, 0,
@@ -272,7 +281,8 @@ namespace KLS
             TrackEntity(e);
         }
 
-        KLS::core::KLS_Entity Level_Game::placeBuilding(const std::string& typeName, float x, float z, uint8_t ownerId)
+        KLS::core::KLS_Entity Level_Game::placeBuilding(const std::string& typeName,
+            const KLS::KLS_WorldPos& buildPos, uint8_t ownerId)
         {
             auto* world = getECSWorld();
             if (!world) return {};
@@ -280,17 +290,13 @@ namespace KLS
             const KLS_BuildingDef* bdef = m_Db->GetBuildingDefByName(typeName);
             if (!bdef) return {};
 
-            KLS::KLS_WorldPos buildPos(
-                static_cast<int64_t>(x * KLS::COORD_SCALE), 0,
-                static_cast<int64_t>(z * KLS::COORD_SCALE)
-            );
+            const float x = static_cast<float>(buildPos.m_x) / KLS::COORD_SCALE;
+            const float z = static_cast<float>(buildPos.m_z) / KLS::COORD_SCALE;
 
+            const KLS::KLS_AABB bounds = m_OccupancyMgr->MakeFootprintBounds(
+                buildPos, bdef->m_FootprintCellsX, bdef->m_FootprintCellsZ);
             const int64_t half_x = (static_cast<int64_t>(bdef->m_SizeX) * KLS::COORD_SCALE) / 2;
             const int64_t half_z = (static_cast<int64_t>(bdef->m_SizeZ) * KLS::COORD_SCALE) / 2;
-
-            KLS::KLS_AABB bounds;
-            bounds.m_min = KLS::KLS_WorldPos(buildPos.m_x - half_x, 0, buildPos.m_z - half_z);
-            bounds.m_max = KLS::KLS_WorldPos(buildPos.m_x + half_x, 0, buildPos.m_z + half_z);
 
             {
                 const KLS::KLS_PlacementQuery placement = MakePlacementQuery();
@@ -342,9 +348,9 @@ namespace KLS
             t.m_Translation[0] = x;
             t.m_Translation[1] = y;
             t.m_Translation[2] = z;
-            t.m_Scale[0] = bdef->m_ModelScale;
-            t.m_Scale[1] = bdef->m_ModelScale;
-            t.m_Scale[2] = bdef->m_ModelScale;
+            t.m_Scale[0] = bdef->m_ModelScale.x;
+            t.m_Scale[1] = bdef->m_ModelScale.y;
+            t.m_Scale[2] = bdef->m_ModelScale.z;
             t.m_Rotation[0] = 0.0f;
             t.m_Rotation[1] = 0.0f;
             t.m_Rotation[2] = 0.0f;
@@ -355,9 +361,15 @@ namespace KLS
             m.m_MaterialAsset = m_Assets.m_SoldierMaterial;
 
             KLSC_TransformOffset off;
-            off.m_Offset[0] = bdef->m_ModelOffsetX;
-            off.m_Offset[1] = bdef->m_ModelOffsetY;
-            off.m_Offset[2] = bdef->m_ModelOffsetZ;
+            off.m_PositionOffset[0] = bdef->m_ModelPositionOffset.x;
+            off.m_PositionOffset[1] = bdef->m_ModelPositionOffset.y;
+            off.m_PositionOffset[2] = bdef->m_ModelPositionOffset.z;
+            off.m_RotationOffset[0] = bdef->m_ModelRotationOffset.x;
+            off.m_RotationOffset[1] = bdef->m_ModelRotationOffset.y;
+            off.m_RotationOffset[2] = bdef->m_ModelRotationOffset.z;
+            off.m_ScaleOffset[0] = bdef->m_ModelScaleOffset.x;
+            off.m_ScaleOffset[1] = bdef->m_ModelScaleOffset.y;
+            off.m_ScaleOffset[2] = bdef->m_ModelScaleOffset.z;
 
             KLSC_Building b;
             b.m_DefId = bdef->m_Id;
@@ -370,7 +382,7 @@ namespace KLS
             health.m_Current = health.m_Max;
             world->setComponent(building, health);
 
-            KLS_CommandSystem::WriteBuildingVisualScale(b, t, *bdef);
+            KLS_CommandSystem::WriteBuildingVisualScale(b, t, off, *bdef);
 
             world->setComponent(building, t);
             world->setComponent(building, m);

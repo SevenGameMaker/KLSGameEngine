@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <typeindex>
 #include <typeinfo>
+#include <glm/vec3.hpp>
 
 namespace KLS::core
 {
@@ -19,6 +20,22 @@ namespace KLS::core
         virtual ~KLSI_Definition() = default;
         uint32_t m_Id = 0;
         std::string m_Name;
+
+        // Discrete gameplay footprint in occupancy-grid cells. This is separate from
+        // model dimensions and render scale, and applies to every definition type.
+        int32_t m_FootprintCellsX = 1;
+        int32_t m_FootprintCellsZ = 1;
+
+        // Primary mesh shared by all definition types. Resource definitions may also
+        // provide alternate variants in their derived m_MeshPaths list.
+        std::string m_MeshPath;
+
+        // Shared model render settings for unit, building, and resource definitions.
+        // Definition objects are registry data, not trivially-copyable ECS components.
+        glm::vec3 m_ModelScale{ 1.0f };
+        glm::vec3 m_ModelPositionOffset{ 0.0f };
+        glm::vec3 m_ModelRotationOffset{ 0.0f };
+        glm::vec3 m_ModelScaleOffset{ 0.0f };
     };
 
     class KLS_Registry
@@ -104,3 +121,5 @@ namespace KLS::core
         std::unordered_map<uint32_t, std::unique_ptr<KLSI_Definition>> m_ByHash;
     };
 }
+
+

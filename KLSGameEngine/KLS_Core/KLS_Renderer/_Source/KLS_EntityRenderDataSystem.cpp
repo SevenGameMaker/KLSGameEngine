@@ -7,9 +7,76 @@
 
 #include <algorithm>
 #include <cmath>
+#include <array>
 
 namespace KLS::core
 {
+    namespace
+    {
+        using Quaternion = std::array<float, 4>; // XYZW
+
+        Quaternion multiply(const Quaternion& a, const Quaternion& b)
+        {
+            return {
+                a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+                a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+                a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+                a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
+            };
+        }
+
+        Quaternion normalize(Quaternion q)
+        {
+            const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+            if (!std::isfinite(length) || length <= 1.0e-8f) return { 0.0f, 0.0f, 0.0f, 1.0f };
+            for (float& value : q) value /= length;
+            return q;
+        }
+
+        std::array<float, 3> rotate(const Quaternion& q, const std::array<float, 3>& v)
+        {
+            const std::array<float, 3> u{ q[0], q[1], q[2] };
+            const std::array<float, 3> cross1{
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0]
+            };
+            const std::array<float, 3> cross2{
+                u[1] * cross1[2] - u[2] * cross1[1],
+                u[2] * cross1[0] - u[0] * cross1[2],
+                u[0] * cross1[1] - u[1] * cross1[0]
+            };
+            return { v[0] + 2.0f * (q[3] * cross1[0] + cross2[0]),
+                v[1] + 2.0f * (q[3] * cross1[1] + cross2[1]),
+                v[2] + 2.0f * (q[3] * cross1[2] + cross2[2]) };
+        }
+
+        void applyRenderOffset(KLSC_Transform& transform, const KLSC_TransformOffset& offset)
+        {
+            const Quaternion entityRotation = normalize(transform.m_Rotation);
+            const float hx = offset.m_RotationOffset[0] * 0.5f;
+            const float hy = offset.m_RotationOffset[1] * 0.5f;
+            const float hz = offset.m_RotationOffset[2] * 0.5f;
+            const Quaternion qx{ std::sin(hx), 0.0f, 0.0f, std::cos(hx) };
+            const Quaternion qy{ 0.0f, std::sin(hy), 0.0f, std::cos(hy) };
+            const Quaternion qz{ 0.0f, 0.0f, std::sin(hz), std::cos(hz) };
+            // XYZ Euler angles are applied in model space, then composed with the entity rotation.
+            const Quaternion modelRotation = multiply(multiply(qz, qy), qx);
+            const Quaternion renderRotation = normalize(multiply(entityRotation, modelRotation));
+
+            std::array<float, 3> localPositionOffset{};
+            for (std::size_t axis = 0; axis < 3; ++axis)
+            {
+                localPositionOffset[axis] = offset.m_PositionOffset[axis];
+                transform.m_Scale[axis] += offset.m_ScaleOffset[axis];
+            }
+            const auto worldPositionOffset = rotate(entityRotation, localPositionOffset);
+            for (std::size_t axis = 0; axis < 3; ++axis)
+                transform.m_Translation[axis] += worldPositionOffset[axis];
+            transform.m_Rotation = renderRotation;
+        }
+    }
+
     bool KLS_EntityRenderDataSystem::prepareRender(const KLS_RenderFrameContext&, KLS_RenderData& output, std::string& error)
     {
         auto level = getApplication()->getLevelManager()->getActiveLevel();
@@ -18,11 +85,15 @@ namespace KLS::core
         KLS_CHECK(world, "No ECS world in active level", false);
 
         const bool collected = world->forEach<KLSC_Mesh, KLSC_Transform>(
-            [&output](KLS_Entity entity, const KLSC_Mesh& mesh, const KLSC_Transform& transform)
+            [world, &output](KLS_Entity entity, const KLSC_Mesh& mesh, const KLSC_Transform& transform)
             {
+                KLSC_Transform renderTransform = transform;
+                KLSC_TransformOffset offset;
+                if (world->getComponent(entity, offset))
+                    applyRenderOffset(renderTransform, offset);
+
                 output.emplace<KLS_MeshRenderItem>(entity, mesh.m_MeshAsset, mesh.m_MaterialAsset, mesh.m_SubMeshMaterials,
-                    transform,
-                    mesh.m_SubMeshIndex, mesh.m_LOD);
+                    renderTransform, mesh.m_SubMeshIndex, mesh.m_LOD);
             });
         if (!collected) { error = "KLS ECS mesh query failed"; return false; }
         if (!m_LoggedFirstCollection)

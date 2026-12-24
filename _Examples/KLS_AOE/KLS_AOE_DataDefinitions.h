@@ -43,13 +43,6 @@ namespace KLS::core
         float m_Radius = 0.5f;
         float m_SightRadius = 10.0f;
         float m_AggroRadius = 0.0f;          // 0 => falls back to m_SightRadius
-        std::string m_MeshPath;
-
-        float m_ModelScale = 1.0f;
-        float m_ModelOffsetX = 0.0f;
-        float m_ModelOffsetY = 0.0f;
-        float m_ModelOffsetZ = 0.0f;
-
         KLS_CostDef m_Cost;
         float m_BuildTime = 0.2f;
         float m_GatherRate = 0.5f;
@@ -74,13 +67,6 @@ namespace KLS::core
         int32_t m_SizeX = 1;
         int32_t m_SizeZ = 1;
         uint32_t m_MaxHealth = 500;
-        std::string m_MeshPath;
-
-        float m_ModelScale = 1.0f;
-        float m_ModelOffsetX = 0.0f;
-        float m_ModelOffsetY = 0.0f;
-        float m_ModelOffsetZ = 0.0f;
-
         KLS_CostDef m_Cost;
         float m_BuildTime = 15.0f;
 
@@ -93,12 +79,7 @@ namespace KLS::core
     {
         KLS_ResourceType m_ResourceType = KLS_ResourceType::Wood;
         uint32_t m_MaxAmount = 1000;
-        std::string m_MeshPath;
         std::vector<std::string> m_MeshPaths;
-        float m_ModelScale = 1.0f;
-        float m_ModelOffsetX = 0.0f;
-        float m_ModelOffsetY = 0.0f;
-        float m_ModelOffsetZ = 0.0f;
         int32_t m_SizeX = 2;
         int32_t m_SizeZ = 2;
     };

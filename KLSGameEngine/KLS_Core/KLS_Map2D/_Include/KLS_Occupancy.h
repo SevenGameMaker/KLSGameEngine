@@ -37,6 +37,9 @@ namespace KLS
         KLS_OccupancyManager(const KLS_Grid& grid);
         ~KLS_OccupancyManager();
 
+        // Builds an AABB covering exactly the requested number of grid cells. The
+        // entity position selects the anchor cell; even footprints extend toward +X/+Z.
+        KLS_AABB MakeFootprintBounds(const KLS_WorldPos& anchor, int32_t cells_x, int32_t cells_z) const;
         uint64_t Reserve(KLS_EntityHandle owner, const KLS_AABB& bounds, uint64_t current_tick, uint64_t duration_ticks = 0, KLS_OccupancyCategory category = KLS_OccupancyCategory::Reservation);
 
         void Release(uint64_t reservation_id);
