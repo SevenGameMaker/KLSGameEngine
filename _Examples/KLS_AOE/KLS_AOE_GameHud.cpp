@@ -95,6 +95,7 @@ namespace KLS::core
             float m_RemainingAmount = 0.0f;
             float m_BuildProgress = 0.0f;
             uint8_t m_BuildState = 0;
+            float m_HealthFrac = 1.0f;
         };
 
         std::vector<Group> groups;
@@ -102,7 +103,7 @@ namespace KLS::core
         if (!m_SelectedUnits || m_SelectedUnits->empty()) return;
 
         uint32_t primary_def_id = 0;
-        uint8_t primary_kind = 0; // 0 = unit, 1 = building, 2 = resource
+        uint8_t primary_kind = 0;
         {
             KLS_Entity front = m_SelectedUnits->front();
             KLSC_Unit u;
@@ -136,6 +137,9 @@ namespace KLS::core
                     g.m_Unit = d;
                     g.m_Count = 1;
                     g.m_IsPrimary = (u.m_DefId == primary_def_id && primary_kind == 0);
+                    KLSC_Health health;
+                    if (m_World->getComponent(e, health) && health.m_Max > 0.0f)
+                        g.m_HealthFrac = std::clamp(health.m_Current / health.m_Max, 0.0f, 1.0f);
                     groups.push_back(g);
                 }
             }
@@ -157,6 +161,9 @@ namespace KLS::core
                     g.m_IsPrimary = (b.m_DefId == primary_def_id && primary_kind == 1);
                     g.m_BuildProgress = b.m_BuildProgress;
                     g.m_BuildState = static_cast<uint8_t>(b.m_BuildState);
+                    KLSC_Health health;
+                    if (m_World->getComponent(e, health) && health.m_Max > 0.0f)
+                        g.m_HealthFrac = std::clamp(health.m_Current / health.m_Max, 0.0f, 1.0f);
                     groups.push_back(g);
                 }
             }
@@ -190,7 +197,7 @@ namespace KLS::core
         {
             if (groups[i].m_Unit)
             {
-                DrawUnitPortrait(groups[i].m_Unit, static_cast<int>(groups[i].m_Count), groups[i].m_IsPrimary);
+                DrawUnitPortrait(groups[i].m_Unit, static_cast<int>(groups[i].m_Count), groups[i].m_IsPrimary, groups[i].m_HealthFrac);
             }
             else
             {
@@ -216,6 +223,8 @@ namespace KLS::core
                         ImGui::Text("Waiting for builder");
                     else if (bs == KLS_BuildingState::UnderConstruction)
                         ImGui::ProgressBar(groups[i].m_BuildProgress, ImVec2(64, 12));
+                    else if (groups[i].m_HealthFrac < 0.999f)
+                        ImGui::ProgressBar(groups[i].m_HealthFrac, ImVec2(64, 12));
                 }
 
                 ImGui::EndGroup();
@@ -369,7 +378,7 @@ namespace KLS::core
                 }
             }
 
-            // Per-button affordability: disable the button if the player can't pay for it.
+            // Per-button affordability.
             KLS_CostDef cost;
             const bool hasCost = ResolveCommandCost(cmd, cost);
             const bool affordable = !hasCost || !m_Players || m_Players->CanAfford(ownerId, cost);
@@ -391,14 +400,9 @@ namespace KLS::core
             if (ImGui::IsItemHovered())
             {
                 if (hasCost)
-                {
-                    ImGui::SetTooltip("%s\nGold %d  Wood %d  Food %d",
-                        cmd.m_Tooltip.c_str(), cost.m_Gold, cost.m_Wood, cost.m_Food);
-                }
+                    ImGui::SetTooltip("%s\nGold %d  Wood %d  Food %d", cmd.m_Tooltip.c_str(), cost.m_Gold, cost.m_Wood, cost.m_Food);
                 else
-                {
                     ImGui::SetTooltip("%s", cmd.m_Tooltip.c_str());
-                }
             }
 
             col++;
@@ -410,7 +414,7 @@ namespace KLS::core
         ImGui::EndChild();
     }
 
-    void KLS_AOE_GameHud::DrawUnitPortrait(const KLS_UnitDef* def, int count, bool isSelected)
+    void KLS_AOE_GameHud::DrawUnitPortrait(const KLS_UnitDef* def, int count, bool isSelected, float healthFrac)
     {
         if (!def) return;
 
@@ -425,7 +429,7 @@ namespace KLS::core
             ImGui::PopStyleColor();
 
         ImGui::Text("%s", def->m_Name.c_str());
-        ImGui::ProgressBar(1.0f, ImVec2(64, 12));
+        ImGui::ProgressBar(healthFrac, ImVec2(64, 12));
 
         if (count > 1)
         {

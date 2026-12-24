@@ -160,7 +160,18 @@
   <ItemGroup>
     <ClCompile Include="KLS_AOEApp.cpp" Condition="'$(Platform)'=='x64'" />
     <ClCompile Include="KLS_AOE.cpp" />
-    <ClCompile Include="KLS_AOE_CommandSystem.cpp" />
+    <ClCompile Include="KLS_AOE_CommandSystem_Attack.cpp" />
+    <ClCompile Include="KLS_AOE_CommandSystem_AttackMove.cpp" />
+    <ClCompile Include="KLS_AOE_CommandSystem_Build.cpp" />
+    <ClCompile Include="KLS_AOE_CommandSystem_Gather.cpp" />
+    <ClCompile Include="KLS_AOE_CommandSystem_Idle.cpp" />
+    <ClCompile Include="KLS_AOE_CommandSystem_Move.cpp" />
+    <ClCompile Include="KLS_AOE_CommandSystem_Patrol.cpp" />
+    <ClCompile Include="KLS_AOE_CommandSystem_Production.cpp" />
+    <ClCompile Include="KLS_AOE_CommandSystem_StateMachine.cpp" />
+    <ClCompile Include="KLS_AOE_CommandSystem_Stop.cpp" />
+    <ClCompile Include="KLS_AOE_CommandSystem_Sweep.cpp" />
+    <ClCompile Include="KLS_AOE_CommandSystem_Train.cpp" />
     <ClCompile Include="KLS_AOE_Formation.cpp" />
     <ClCompile Include="KLS_AOE_GameDatabase.cpp" />
     <ClCompile Include="KLS_AOE_GameDebugOverlay.cpp" />

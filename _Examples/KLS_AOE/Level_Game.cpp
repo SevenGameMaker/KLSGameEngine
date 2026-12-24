@@ -25,6 +25,7 @@ namespace KLS
         {
             std::filesystem::path assetDir = std::filesystem::current_path() / "Assets";
             m_Assets.m_SoldierMesh = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "cone.obj");
+            m_Assets.m_EnemySoldierMesh = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "cube.obj");
             m_Assets.m_SoldierMaterial = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MATERIAL, assetDir / "Materials" / "HelloWorld.kmat");
             m_Assets.m_BuildingMesh = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "FBX" / "Barn.fbx");
             m_Assets.m_TreeMesh1 = getApplication()->getAssetManager()->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_MESH_CPU, assetDir / "Meshes" / "Trees" / "Tree1.obj");
@@ -148,8 +149,13 @@ namespace KLS
 
         void Level_Game::spawnDefaultUnits()
         {
-            for (int i = 0; i < 3; ++i)
-                spawnUnit("Worker");
+            for (int i = 0; i < 3; ++i) spawnUnit("Worker");
+            spawnUnit("Soldier");   // one player soldier so you can test attacking too
+
+            // Enemy soldiers — cube mesh, owner 1.
+            spawnUnitAt("Soldier", 25.0f, 25.0f, 1);
+            spawnUnitAt("Soldier", 28.0f, 25.0f, 1);
+            spawnUnitAt("Soldier", 25.0f, 28.0f, 1);
         }
 
         void Level_Game::spawnDefaultTrees()
@@ -233,6 +239,9 @@ namespace KLS
             m_Input.m_IsDraggingView = false;
             m_Input.m_HasHoveredCell = false;
             m_Input.m_CommandPings.clear();
+
+            m_AttackTargeting = false;
+            m_AttackMoveTargeting = false;
 
             m_TimeAccumulator = 0.0f;
 
@@ -334,8 +343,21 @@ namespace KLS
 
         void Level_Game::OnCommandButtonClicked(const KLS::core::KLS_CommandDef& cmd)
         {
+            // All targeting/placement modes are mutually exclusive — entering
+            // one disarms the others.
+            auto disarm_modes = [this]()
+                {
+                    m_BuildingPlacement.m_IsActive = false;
+                    m_PatrolPlacement.m_IsActive = false;
+                    m_PatrolPlacement.m_HasA = false;
+                    m_PatrolPlacement.m_HasPreview = false;
+                    m_AttackTargeting = false;
+                    m_AttackMoveTargeting = false;
+                };
+
             if (cmd.m_Type == KLS::core::KLS_CommandType::Build)
             {
+                disarm_modes();
                 m_BuildingPlacement.m_IsActive = true;
                 m_BuildingPlacement.m_BuildingDefId = m_Db->HashString(cmd.m_TargetBuildingName);
                 KLS_INFO("Entering Build Mode for {0}", cmd.m_TargetBuildingName);
@@ -351,11 +373,24 @@ namespace KLS
             }
             else if (cmd.m_Type == KLS::core::KLS_CommandType::Patrol)
             {
+                disarm_modes();
                 m_PatrolPlacement.m_IsActive = true;
                 m_PatrolPlacement.m_HasA = false;
                 m_PatrolPlacement.m_A = {};
                 m_PatrolPlacement.m_HasPreview = false;
                 KLS_INFO("Entering Patrol Mode");
+            }
+            else if (cmd.m_Type == KLS::core::KLS_CommandType::Attack)
+            {
+                disarm_modes();
+                m_AttackTargeting = true;
+                KLS_INFO("Entering Attack-Target Mode");
+            }
+            else if (cmd.m_Type == KLS::core::KLS_CommandType::AttackMove)
+            {
+                disarm_modes();
+                m_AttackMoveTargeting = true;
+                KLS_INFO("Entering Attack-Move Mode");
             }
         }
 
@@ -368,5 +403,8 @@ namespace KLS
             ping.m_Color = color;
             m_Input.m_CommandPings.push_back(ping);
         }
+
+        
+
     }
 }

@@ -105,6 +105,72 @@ namespace KLS
             if (m_BuildingPlacement.m_IsActive) { return HandleBuildingPlacementClick(); }
             if (m_PatrolPlacement.m_IsActive) { return HandlePatrolPlacementClick(); }
 
+            // --- Attack targeting: pick entity under cursor ---
+            if (m_AttackTargeting)
+            {
+                auto* world = getECSWorld();
+                KLSC_Transform camTransform;
+                KLSC_Camera camComp;
+                if (world && world->getComponent(m_CameraEntity, camTransform) && world->getComponent(m_CameraEntity, camComp))
+                {
+                    ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+                    glm::vec4 viewportRect(0.0f, 0.0f, mainViewport->Size.x, mainViewport->Size.y);
+
+                    float vx = m_Input.m_DragCurrent.x - viewportRect.x;
+                    float vy = m_Input.m_DragCurrent.y - viewportRect.y;
+                    float ndc_x = (2.0f * vx) / viewportRect.z - 1.0f;
+                    float ndc_y = 1.0f - (2.0f * vy) / viewportRect.w;
+
+                    glm::quat q(camTransform.m_Rotation[3], camTransform.m_Rotation[0], camTransform.m_Rotation[1], camTransform.m_Rotation[2]);
+                    glm::vec3 cam_forward = q * glm::vec3(0.0f, 0.0f, -1.0f);
+                    glm::vec3 cam_right = q * glm::vec3(1.0f, 0.0f, 0.0f);
+                    glm::vec3 cam_up = q * glm::vec3(0.0f, 1.0f, 0.0f);
+                    float aspect = viewportRect.z / viewportRect.w;
+                    float tan_half_fov = std::tan(camComp.m_VerticalFovRadians * 0.5f);
+                    glm::vec3 ray_dir = cam_forward + cam_right * (ndc_x * aspect * tan_half_fov) + cam_up * (ndc_y * tan_half_fov);
+                    ray_dir = glm::normalize(ray_dir);
+                    glm::vec3 ray_origin(camTransform.m_Translation[0], camTransform.m_Translation[1], camTransform.m_Translation[2]);
+
+                    KLS_Entity picked = KLS::core::KLS_ECSInteraction::PickEntityFromRay(world, ray_origin, ray_dir, 300.0f);
+                    if (picked.isValid())
+                    {
+                        KLSC_Health h;
+                        if (world->getComponent(picked, h))
+                        {
+                            const bool append = KLS_EventHandler::IsKeyPressed(KLS_KEYCODE::KEY_LEFT_SHIFT)
+                                || KLS_EventHandler::IsKeyPressed(KLS_KEYCODE::KEY_RIGHT_SHIFT);
+                            m_CmdSys->QueueAttackCommand(m_SelectedUnits, picked, append);
+                            SpawnCommandPing(KLS::KLS_WorldPos(), IM_COL32(255, 60, 60, 255));
+                        }
+                    }
+                }
+                m_AttackTargeting = false;
+                return true;
+            }
+
+            // --- Attack-move targeting: ground hit, same ray -> terrain path as right-click Move ---
+            if (m_AttackMoveTargeting)
+            {
+                auto* world = getECSWorld();
+                KLSC_Transform camTransform;
+                KLSC_Camera camComp;
+                if (world && world->getComponent(m_CameraEntity, camTransform) && world->getComponent(m_CameraEntity, camComp))
+                {
+                    ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+                    glm::vec4 viewport_rect(0.0f, 0.0f, mainViewport->Size.x, mainViewport->Size.y);
+
+                    KLS::KLS_WorldPos hit_pos;
+                    if (KLS::core::KLS_ECSInteraction::ScreenToTerrain(m_Input.m_DragCurrent, viewport_rect, camTransform, camComp, m_TerrainMgr, hit_pos))
+                    {
+                        const bool append = KLS_EventHandler::IsKeyPressed(KLS_KEYCODE::KEY_LEFT_SHIFT)
+                            || KLS_EventHandler::IsKeyPressed(KLS_KEYCODE::KEY_RIGHT_SHIFT);
+                        HandleAttackMoveClick(hit_pos, append);
+                    }
+                }
+                m_AttackMoveTargeting = false;
+                return true;
+            }
+
             auto* world = getECSWorld();
             KLSC_Transform camTransform;
             KLSC_Camera camComp;
@@ -124,6 +190,21 @@ namespace KLS
         bool Level_Game::onRMousePressed(const KLS_Event& e)
         {
             if (ImGui::GetIO().WantCaptureMouse) return false;
+
+            // Cancel attack-targeting mode on right-click.
+            if (m_AttackTargeting)
+            {
+                m_AttackTargeting = false;
+                KLS_INFO("Attack-Target Mode cancelled.");
+                return true;
+            }
+
+            if (m_AttackMoveTargeting)
+            {
+                m_AttackMoveTargeting = false;
+                KLS_INFO("Attack-Move Mode cancelled.");
+                return true;
+            }
 
             if (m_PatrolPlacement.m_IsActive)
             {
@@ -200,8 +281,13 @@ namespace KLS
                     }
 
                     if (HandleBuildingClick(hit_pos, append)) return true;
+                    if (HandleAttackClick(hit_pos, append)) return true;
                     if (HandleResourceClick(hit_pos, append)) return true;
 
+                    KLS_INFO("RMouse: queuing Move to ({}, {}) for {} units",
+                        static_cast<float>(hit_pos.m_x) / KLS::COORD_SCALE,
+                        static_cast<float>(hit_pos.m_z) / KLS::COORD_SCALE,
+                        m_SelectedUnits.size());
                     m_CmdSys->QueueMoveCommand(m_SelectedUnits, hit_pos, append);
                     SpawnCommandPing(hit_pos, IM_COL32(0, 255, 0, 255));
                     return true;
@@ -657,6 +743,48 @@ namespace KLS
 
             m_CmdSys->QueueBuildCommand(builders, building, append);
             SpawnCommandPing(hitPos, IM_COL32(80, 160, 255, 255));
+            return true;
+        }
+
+        bool Level_Game::HandleAttackClick(KLS::KLS_WorldPos hitPos, bool append)
+        {
+            auto* world = getECSWorld();
+            if (!world) return false;
+
+            KLS_Entity target = {};
+            float closest_dist = 6.0f;
+
+            world->forEach<KLSC_Transform, KLSC_Health>(
+                [&](KLS_Entity entity, KLSC_Transform& t, KLSC_Health&)
+                {
+                    // Don't attack our own selection.
+                    if (std::find(m_SelectedUnits.begin(), m_SelectedUnits.end(), entity) != m_SelectedUnits.end())
+                        return;
+
+                    float dx = (static_cast<float>(hitPos.m_x) / KLS::COORD_SCALE) - t.m_Translation[0];
+                    float dz = (static_cast<float>(hitPos.m_z) / KLS::COORD_SCALE) - t.m_Translation[2];
+                    float dist_sq = dx * dx + dz * dz;
+                    if (dist_sq < closest_dist * closest_dist)
+                    {
+                        closest_dist = std::sqrt(dist_sq);
+                        target = entity;
+                    }
+                });
+
+            if (!target.isValid()) return false;
+
+            m_CmdSys->QueueAttackCommand(m_SelectedUnits, target, append);
+            KLS_INFO("Attack order issued.");
+            return true;
+        }
+
+        bool Level_Game::HandleAttackMoveClick(KLS::KLS_WorldPos hitPos, bool append)
+        {
+            if (!m_CmdSys || m_SelectedUnits.empty()) return false;
+
+            m_AttackMoveTargeting = false;
+            m_CmdSys->QueueAttackMoveCommand(m_SelectedUnits, hitPos, append);
+            SpawnCommandPing(hitPos, IM_COL32(255, 80, 80, 255));
             return true;
         }
 

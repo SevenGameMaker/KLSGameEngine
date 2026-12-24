@@ -135,9 +135,13 @@ namespace KLS::core
         soldier.m_MoveProfile = { 1.05f, 5.0f, 1.0f, 5.0f };
         soldier.m_BuildTime = 0.5f;
 		soldier.m_Cost = { 20, 0, 60 };
+		soldier.m_AttackDamage = 10.0f;
+		soldier.m_AttackRange = 1.5f;
+		soldier.m_AttackRate = 1.0f;
         soldier.m_Commands.push_back({ KLS_CommandType::Move, "Move", "Move to location", "Textures/aoe/move.png",{}, "", "" });
         soldier.m_Commands.push_back({ KLS_CommandType::Stop, "Stop", "Stop all actions", "",{}, "", "" });
         soldier.m_Commands.push_back({ KLS_CommandType::Attack, "Attack", "Attack target", "",{}, "", "" });
+        soldier.m_Commands.push_back({ KLS_CommandType::AttackMove, "Attack Move", "Move and engage enemies", "",{}, "", "" });
         soldier.m_Commands.push_back({ KLS_CommandType::Patrol, "Patrol", "Patrol between two points", "",{}, "", "" });
         m_Registry.Register<KLS_UnitDef>("Soldier", soldier);
 
@@ -254,6 +258,7 @@ namespace KLS::core
                 if (val.contains("cost_gold")) unit.m_Cost.m_Gold = val["cost_gold"];
                 if (val.contains("cost_wood")) unit.m_Cost.m_Wood = val["cost_wood"];
                 if (val.contains("cost_food")) unit.m_Cost.m_Food = val["cost_food"];
+                if (val.contains("aggro_radius")) unit.m_AggroRadius = val["aggro_radius"];
 
                 m_Registry.Register<KLS_UnitDef>(key, unit);
             }

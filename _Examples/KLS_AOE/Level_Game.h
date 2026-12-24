@@ -77,6 +77,8 @@ namespace KLS
                 const glm::vec4& viewportRect);
             bool HandleResourceClick(KLS::KLS_WorldPos hitPos, bool append = false);
             bool HandleBuildingClick(KLS::KLS_WorldPos hitPos, bool append = false);
+            bool HandleAttackClick(KLS::KLS_WorldPos hitPos, bool append = false);
+            bool HandleAttackMoveClick(KLS::KLS_WorldPos hitPos, bool append = false);
 
             // ---------------------------------------------------------------------
             // Creation and gameplay
@@ -133,6 +135,8 @@ namespace KLS
 
             KLS_AOE_PlayerManager m_Players;
             uint8_t m_LocalPlayerId = 0;
+            bool m_AttackTargeting = false;
+            bool m_AttackMoveTargeting = false;
 
             std::vector<KLS::core::KLS_Entity> m_SelectedUnits;
             KLS::core::KLS_Entity m_CameraEntity = {};

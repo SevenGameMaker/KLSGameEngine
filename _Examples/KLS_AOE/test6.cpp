@@ -101,7 +101,7 @@ namespace KLS_AOE_Test
                 world->setComponent(e, u);
                 world->setComponent(e, cmd);
                 world->setComponent(e, KLS::core::KLSC_PlayerOwner{ 0 });
-                world->setComponent(e, KLS::core::KLSC_UnitCommandQueue{});
+                world->setComponent(e, KLS::core::KLSC_UnitCommandStack{});
                 world->setComponent(e, KLS::core::KLSC_Selectable{});
             }
         }

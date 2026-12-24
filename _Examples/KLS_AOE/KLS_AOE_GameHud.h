@@ -36,7 +36,7 @@ namespace KLS::core
         void DrawResourceBar();
         void DrawSelectionPanel();
         void DrawCommandGrid(const KLS_UnitDef* primaryDef);
-        void DrawUnitPortrait(const KLS_UnitDef* def, int count, bool isSelected);
+        void DrawUnitPortrait(const KLS_UnitDef* def, int count, bool isSelected, float healthFrac);
 
         // Cost of a command's target (unit for Train, building for Build); false if none / free.
         bool ResolveCommandCost(const KLS_CommandDef& cmd, KLS_CostDef& outCost) const;

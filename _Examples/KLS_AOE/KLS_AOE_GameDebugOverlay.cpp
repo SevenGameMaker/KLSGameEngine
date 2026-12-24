@@ -557,14 +557,26 @@ namespace KLS::core
 
         for (KLS_Entity entity : *m_SelectedUnits)
         {
-            KLSC_UnitCommand cmd;
-            if (!m_World->getComponent(entity, cmd)) continue;
-            if (cmd.m_State != KLS_UnitState::Patrolling) continue;
+            // Find the Patrol order in this unit's stack. It lives at the bottom
+            // while a leg is in progress; Enter_Patrol re-pushes it each leg.
+            KLSC_UnitCommandStack stack;
+            if (!m_World->getComponent(entity, stack)) continue;
 
-            const float ax = static_cast<float>(cmd.m_PatrolPointA.m_x) / KLS::COORD_SCALE;
-            const float az = static_cast<float>(cmd.m_PatrolPointA.m_z) / KLS::COORD_SCALE;
-            const float bx = static_cast<float>(cmd.m_PatrolPointB.m_x) / KLS::COORD_SCALE;
-            const float bz = static_cast<float>(cmd.m_PatrolPointB.m_z) / KLS::COORD_SCALE;
+            const KLS_UnitOrder* patrol = nullptr;
+            for (uint8_t i = 0; i < stack.m_Count; ++i)
+            {
+                if (stack.m_Pending[i].m_Type == KLS_UnitOrder::Type::Patrol)
+                {
+                    patrol = &stack.m_Pending[i];
+                    break;
+                }
+            }
+            if (!patrol) continue;
+
+            const float ax = static_cast<float>(patrol->m_TargetPos.m_x) / KLS::COORD_SCALE;
+            const float az = static_cast<float>(patrol->m_TargetPos.m_z) / KLS::COORD_SCALE;
+            const float bx = static_cast<float>(patrol->m_TargetPos2.m_x) / KLS::COORD_SCALE;
+            const float bz = static_cast<float>(patrol->m_TargetPos2.m_z) / KLS::COORD_SCALE;
 
             const float ay = SampleTerrainHeight(ax, az);
             const float by = SampleTerrainHeight(bx, bz);
@@ -573,7 +585,6 @@ namespace KLS::core
             const bool have_a = project(glm::vec3(ax, ay, az), sa);
             const bool have_b = project(glm::vec3(bx, by, bz), sb);
 
-            // Dashed A <-> B line.
             if (have_a && have_b)
             {
                 const float dx = sb.x - sa.x;
@@ -593,16 +604,15 @@ namespace KLS::core
                 }
             }
 
-            // Markers at A and B — the current heading's target highlighted.
             if (have_a)
             {
-                const bool active = !cmd.m_PatrolHeadingToB;   // heading to A
+                const bool active = !patrol->m_PatrolHeadingToB;
                 draw->AddCircleFilled(sa, 5.0f, active ? IM_COL32(0, 200, 255, 255) : IM_COL32(0, 200, 255, 140));
                 draw->AddCircle(sa, 9.0f, IM_COL32(0, 200, 255, 255), 16, 2.0f);
             }
             if (have_b)
             {
-                const bool active = cmd.m_PatrolHeadingToB;   // heading to B
+                const bool active = patrol->m_PatrolHeadingToB;
                 draw->AddCircleFilled(sb, 5.0f, active ? IM_COL32(0, 200, 255, 255) : IM_COL32(0, 200, 255, 140));
                 draw->AddCircle(sb, 9.0f, IM_COL32(0, 200, 255, 255), 16, 2.0f);
             }

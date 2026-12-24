@@ -115,7 +115,11 @@ namespace KLS
             t.m_Scale[2] = def->m_ModelScale;
 
             KLSC_Mesh m;
-            m.m_MeshAsset = GetMeshAsset(def->m_MeshPath);
+            // Enemy soldiers use cube.obj so they're visually distinct in testing.
+            if (ownerId != m_LocalPlayerId && typeName == "Soldier")
+                m.m_MeshAsset = m_Assets.m_EnemySoldierMesh;
+            else
+                m.m_MeshAsset = GetMeshAsset(def->m_MeshPath);
             m.m_MaterialAsset = m_Assets.m_SoldierMaterial;
 
             KLSC_Unit u;
@@ -123,6 +127,11 @@ namespace KLS
             u.m_Radius = def->m_Radius;
             u.m_MoveProfile = def->m_MoveProfile;
             u.m_DefId = def->m_Id;
+
+            KLSC_Health health;
+            health.m_Max = static_cast<float>(def->m_MaxHealth);
+            health.m_Current = health.m_Max;
+            world->setComponent(e, health);
 
             KLSC_UnitCommand cmd;
             cmd.m_State = KLS_UnitState::Idle;
@@ -138,6 +147,9 @@ namespace KLS
             pb.m_HalfExtent[1] = pick_r;
             pb.m_HalfExtent[2] = pick_r;
 
+            KLSC_Stance stance;
+            stance.m_Stance = KLS_UnitStance::Aggressive;
+
             world->setComponent(e, t);
             world->setComponent(e, m);
             world->setComponent(e, u);
@@ -145,8 +157,9 @@ namespace KLS
             world->setComponent(e, off);
             world->setComponent(e, pb);
             world->setComponent(e, KLSC_PlayerOwner{ ownerId });
-            world->setComponent(e, KLSC_UnitCommandQueue{});
+            world->setComponent(e, KLSC_UnitCommandStack{});
             world->setComponent(e, KLSC_Selectable{});
+            world->setComponent(e, stance);
 
             if (def->m_GatherRate > 0.0f)
             {
@@ -176,7 +189,7 @@ namespace KLS
 
                 world->setComponent(e, g);
             }
-
+			KLS_ERROR("added unit '{}' at ({}, {}) m, owner={}", typeName, x, z, ownerId);
             TrackEntity(e);
             return e;
         }
@@ -351,6 +364,11 @@ namespace KLS
             b.m_BuildState = (bdef->m_BuildTime > 0.0f) ? KLS_BuildingState::Site : KLS_BuildingState::Constructed;
             b.m_BuildProgress = 0.0f;
             b.m_BuildTime = bdef->m_BuildTime;
+
+            KLSC_Health health;
+            health.m_Max = static_cast<float>(bdef->m_MaxHealth);
+            health.m_Current = health.m_Max;
+            world->setComponent(building, health);
 
             KLS_CommandSystem::WriteBuildingVisualScale(b, t, *bdef);
 

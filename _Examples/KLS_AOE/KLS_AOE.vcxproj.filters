@@ -30,9 +30,6 @@
     <ClCompile Include="KLS_AOE_Interaction.cpp">
       <Filter>Source Files\_KLS_AOE_Source</Filter>
     </ClCompile>
-    <ClCompile Include="KLS_AOE_CommandSystem.cpp">
-      <Filter>Source Files\_KLS_AOE_Source</Filter>
-    </ClCompile>
     <ClCompile Include="KLS_AOE.cpp">
       <Filter>Source Files\App and Levels</Filter>
     </ClCompile>
@@ -91,6 +88,42 @@
       <Filter>Source Files\_KLS_AOE_Source</Filter>
     </ClCompile>
     <ClCompile Include="KLS_AOE_PlayerManager.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandSystem_Move.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandSystem_Gather.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandSystem_Attack.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandSystem_Stop.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandSystem_Train.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandSystem_Patrol.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandSystem_Build.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandSystem_StateMachine.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandSystem_Idle.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandSystem_AttackMove.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandSystem_Production.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandSystem_Sweep.cpp">
       <Filter>Source Files\_KLS_AOE_Source</Filter>
     </ClCompile>
   </ItemGroup>

@@ -24,6 +24,8 @@ namespace KLS::core
     {
         KLS::core::KLS_AssetId m_SoldierMesh;
         KLS::core::KLS_AssetId m_SoldierMaterial;
+        KLS::core::KLS_AssetId m_EnemySoldierMesh;
+        KLS::core::KLS_AssetId m_EnemySoldierMaterial;
         KLS::core::KLS_AssetId m_BuildingMesh;
         KLS::core::KLS_AssetId m_TreeMesh1;
         KLS::core::KLS_AssetId m_TreeMesh2;
@@ -105,6 +107,9 @@ namespace KLS::core
         bool m_HasPreview = false;
     };
 
-    
+    struct KLS_AOE_AttackPlacementState
+    {
+        bool m_IsActive = false;
+    };
 
 }

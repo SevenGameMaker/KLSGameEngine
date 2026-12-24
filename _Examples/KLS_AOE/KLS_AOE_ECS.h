@@ -24,41 +24,41 @@ namespace KLS::core
         uint32_t m_DefId = 0;
     };
 
-    enum class KLS_BuildingState : uint8_t
+    struct KLSC_Health
     {
-        Site,               // placed; no worker has arrived yet
-        UnderConstruction,  // a worker arrived and progress is advancing
-        Constructed,        // done, functional
+        float m_Current = 100.0f;
+        float m_Max = 100.0f;
     };
 
+    enum class KLS_BuildingState : uint8_t
+    {
+        Site,
+        UnderConstruction,
+        Constructed,
+    };
 
     struct KLSC_Building
     {
         uint32_t m_DefId = 0;
         uint64_t m_OccupancyReservation = 0;
 
-        KLS_BuildingState m_BuildState = KLS_BuildingState::Constructed;   // default = functional
-        float m_BuildProgress = 0.0f;    // 0..1
-        float m_BuildTime = 0.0f;        // total seconds for one worker; copied from def at placement
+        KLS_BuildingState m_BuildState = KLS_BuildingState::Constructed;
+        float m_BuildProgress = 0.0f;
+        float m_BuildTime = 0.0f;
     };
 
     enum class KLS_UnitState : uint8_t
     {
         Idle,
-        Moving,
-        Attacking,
-        Building,
-        Gathering,
-        Patrolling
-    };
-
-    enum class KLS_GatherPhase : uint8_t
-    {
-        None,
-        GoingToResource,
-        Harvesting,
-        ReturningToDropOff,
-        Depositing
+        Move,
+        Attack,
+        Gather,
+        Harvest,
+        Deposit,
+        Build,
+        AttackMove,
+        Patrol,
+        Count
     };
 
     constexpr int MAX_PATH_WAYPOINTS = 256;
@@ -66,46 +66,45 @@ namespace KLS::core
     struct KLSC_UnitCommand
     {
         KLS_UnitState m_State = KLS_UnitState::Idle;
-        KLS::KLS_WorldPos m_Destination;
 
+        KLS::KLS_WorldPos m_Destination;
         KLS::KLS_WorldPos m_Path[MAX_PATH_WAYPOINTS];
         uint32_t m_PathLength = 0;
         uint32_t m_CurrentPathIndex = 0;
 
-        // Gathering state
-        KLS_GatherPhase m_GatherPhase = KLS_GatherPhase::None;
-        KLS_Entity m_TargetResourceEntity = {};
-        KLS_Entity m_TargetDropOffEntity = {};
+        // Current state's target (attack/gather/build).
+        KLS_Entity m_TargetEntity = {};
 
+        // Gather/harvest/deposit.
+        KLS_Entity m_TargetDropOffEntity = {};
         KLS_ResourceType m_CarriedType = KLS_ResourceType::None;
         float m_CarriedAmount = 0.0f;
-        float m_GatherTimer = 0.0f;
 
-        // Building state — which building a worker in KLS_UnitState::Building is constructing.
-        KLS_Entity m_TargetBuildingEntity = {};
+        // Shared timer (attack cooldown, harvest tick, etc.).
+        float m_Timer = 0.0f;
 
-        // Patrol state — two waypoints, alternating. m_PatrolHeadingToB true = heading to B,
-        // false = heading to A. m_Destination / m_Path hold the current leg.
-        KLS::KLS_WorldPos m_PatrolPointA = {};
-        KLS::KLS_WorldPos m_PatrolPointB = {};
-        bool m_PatrolHeadingToB = false;
+        // Dispatcher protocol — handlers must not write these directly.
+        KLS_UnitState m_PendingState = KLS_UnitState::Idle;
+        bool m_HasPendingState = false;
+        bool m_Done = false;
     };
 
-    // One queued unit order — the per-unit pending command. POD (no vector).
+    // One queued unit order. POD.
     struct KLS_UnitOrder
     {
-        enum class Type : uint8_t { Move, Stop, Gather, Patrol, Build };
+        enum class Type : uint8_t { Move, Stop, Gather, Patrol, Build, Attack, AttackMove };
         Type m_Type = Type::Move;
-        KLS::KLS_WorldPos m_TargetPos = {};    // Move / Patrol A
-        KLS::KLS_WorldPos m_TargetPos2 = {};   // Patrol B (reserved)
-        KLS_Entity m_TargetEntity = {};        // Gather (node) / Build (building) / Attack
+        KLS::KLS_WorldPos m_TargetPos = {};
+        KLS::KLS_WorldPos m_TargetPos2 = {};
+        KLS_Entity m_TargetEntity = {};
+        bool m_PatrolHeadingToB = false;
+        bool m_IsSub = false;
     };
 
-    // Per-unit pending order queue. POD — fixed array, valid component.
-    struct KLSC_UnitCommandQueue
+    struct KLSC_UnitCommandStack
     {
-        static constexpr uint8_t MAX_PENDING = 8;
-        KLS_UnitOrder m_Pending[MAX_PENDING];
+        static constexpr uint8_t MAX_DEPTH = 8;
+        KLS_UnitOrder m_Pending[MAX_DEPTH];
         uint8_t m_Count = 0;
     };
 
@@ -114,7 +113,7 @@ namespace KLS::core
         uint32_t m_DefId = 0;
         KLS_ResourceType m_Type = KLS_ResourceType::Wood;
         float m_RemainingAmount = 1000.0f;
-        bool m_Infinite = false;              // Farm — never depletes; harvest skips the depletion check
+        bool m_Infinite = false;
         uint64_t m_OccupancyReservation = 0;
     };
 
@@ -122,7 +121,7 @@ namespace KLS::core
     {
         float m_GatherRate = 0.5f;
         float m_CarryCapacity = 10.0f;
-        KLS_Entity m_CarryVisual = {};   // small sphere above the worker while carrying
+        KLS_Entity m_CarryVisual = {};
     };
 
     struct KLSC_ProductionQueue
@@ -136,5 +135,18 @@ namespace KLS::core
         KLS::KLS_WorldPos m_RallyPoint;
         bool m_HasRallyPoint = false;
         KLS_Entity m_RallyResourceEntity = {};
+    };
+
+    enum class KLS_UnitStance : uint8_t
+    {
+        Aggressive,
+        Defensive,
+        StandGround,
+        NoAttack
+    };
+
+    struct KLSC_Stance
+    {
+        KLS_UnitStance m_Stance = KLS_UnitStance::Defensive;
     };
 }
