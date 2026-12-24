@@ -1,6 +1,6 @@
 # KLSGameEngine Development Roadmap
 
-**Purpose:** Track the dependency-ordered work to bring KLSGameEngine toward the requirements in `1 - DESIGN.md` and `4 - DECISIONS.md`. This is a work plan; it does not establish new architectural approvals. Current implementation evidence and detailed findings are in `5 - ARCHITECTURE.md` and `6 - PROGRESS.md`.
+**Purpose:** Track the dependency-ordered work to bring KLSGameEngine toward the requirements in `1 - DESIGN.md` and `4 - DECISIONS.md`. This is a work plan; it does not establish new architectural approvals. Current implementation evidence and detailed findings are in `5 - ARCHITECTURE.md` and `6 - PROGRESS.md`. The focused coordinated system/render pipeline design and roadmap is in [`SYSTEM_PIPELINE_ROADMAP.md`](SYSTEM_PIPELINE_ROADMAP.md).
 
 ## Status legend
 
@@ -32,7 +32,7 @@ Phase 5 renderer ownership and the multi-shader/material hot-reload path have be
 - Measure named workloads and target hardware before setting budgets or optimizing.
 - Do not add external dependencies or change approved architecture without the direction required by `4 - DECISIONS.md`.
 - Keep ownership explicit: use `unique_ptr` for exclusively owned services, values for value-like managers, and raw pointers only for documented borrowed access; use shared ownership only when genuine shared lifetime is required. Apply this during relevant refactors rather than doing a repository-wide ownership rewrite.
-- Preserve the distinction between simulation/update systems and render-preparation systems. Align their registration ergonomics where useful, but do not merge their scheduling or responsibilities.
+- Preserve distinct simulation, render-preparation, and renderer responsibilities while coordinating their lifecycle and execution through a common scheduler contract. Do not merge their data ownership or backend responsibilities into one undifferentiated system interface.
 - Keep the application as an integration/facade layer. Feature systems own feature-specific data and work; renderer/driver code owns GPU execution and its resource lifetime.
 
 ## Performance strategy and gates
