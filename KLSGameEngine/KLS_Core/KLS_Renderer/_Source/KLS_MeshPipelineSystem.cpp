@@ -1,5 +1,3 @@
-#pragma once
-
 #include <KLS_Core/_Include/KLS_Logger.h>
 #include <KLS_Core/_Include/KLS_SystemManager.h>
 #include <KLS_Core/KLS_AssetManager/_Include/KLS_AssetManager.h>
@@ -31,7 +29,7 @@
 
 namespace KLS::core
 {
-     class MeshPipelineSystem final : public KLS::core::KLS_RenderPreparationSystem
+     class KLS_MeshPipelineSystem final : public KLS::core::KLS_RenderPreparationSystem
     {
     private:
         struct MeshAssignmentKey
@@ -57,13 +55,20 @@ namespace KLS::core
         std::string m_Name;
         std::unordered_set<MeshAssignmentKey, MeshAssignmentKeyHash> m_EmittedAssignments;
     public:
-        MeshPipelineSystem(std::string name, KLS::core::KLS_AssetManager& sourceAssets, KLS::core::KLS_DerivedAssetManager& assets, KLS::core::KLS_Driver& driver,
+        KLS_MeshPipelineSystem(std::string name, KLS::core::KLS_AssetManager& sourceAssets, KLS::core::KLS_DerivedAssetManager& assets, KLS::core::KLS_Driver& driver,
             KLS::core::KLS_PipelineVariantCache& cache, KLS::core::KLS_AssetId shaderGPUAssetId, KLS::core::KLS_AssetId shaderAssetId,
             KLS::core::KLS_AssetId defaultShaderAssetId = {})
             : KLS_RenderPreparationSystem(nullptr),m_Name(std::move(name)), m_SourceAssets(sourceAssets), m_Assets(assets), m_Driver(driver), m_Cache(cache), m_ShaderGPUAssetId(shaderGPUAssetId),
             m_ShaderAssetId(shaderAssetId), m_DefaultShaderAssetId(defaultShaderAssetId.isValid() ? defaultShaderAssetId : shaderAssetId) {}
        
         const char* getName() const noexcept override { return m_Name.c_str(); }
+
+        void describeDataflow(KLS_RenderSystemDataContract& contract) const override
+        {
+            contract.require<KLS_VisibleMeshFrameItem>();
+            contract.require<KLS_MeshMaterialFrameItem>();
+            contract.appends<KLS_MeshPipelineAssignment>();
+        }
 
         bool prepareRender(const KLS::core::KLS_RenderFrameContext& frame, KLS::core::KLS_RenderData& output, std::string& error) override
         {
@@ -682,4 +687,14 @@ namespace KLS::core
         std::uint64_t m_LastInvalidInterfaceRevision = 0;
     };
 
+    std::shared_ptr<KLS_RenderPreparationSystem> KLS_CreateMeshPipelineSystem(std::string name,
+        KLS_AssetManager& sourceAssets, KLS_DerivedAssetManager& assets, KLS_Driver& driver,
+        KLS_PipelineVariantCache& cache, KLS_AssetId shaderGPUAssetId, KLS_AssetId shaderAssetId,
+        KLS_AssetId defaultShaderAssetId)
+    {
+        return std::make_shared<KLS_MeshPipelineSystem>(std::move(name), sourceAssets, assets, driver,
+            cache, shaderGPUAssetId, shaderAssetId, defaultShaderAssetId);
+    }
+
 } // namespace
+

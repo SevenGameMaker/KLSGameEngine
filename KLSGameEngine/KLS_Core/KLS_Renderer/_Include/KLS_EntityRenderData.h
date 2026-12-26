@@ -58,6 +58,7 @@ namespace KLS::core
     public:
         KLS_LightRenderDataSystem(KLS_Application* app) noexcept : KLS_RenderPreparationSystem(app) {}
         const char* getName() const noexcept override { return "KLS Light Render Data System"; }
+        void describeDataflow(KLS_RenderSystemDataContract& contract) const override { contract.produces<KLS_LightRenderItem>(); }
         bool prepareRender(const KLS_RenderFrameContext&, KLS_RenderData& output, std::string& error) override;
 
     private:
@@ -71,6 +72,7 @@ namespace KLS::core
     public:
         KLS_EntityRenderDataSystem(KLS_Application* app) noexcept : KLS_RenderPreparationSystem(app) {}
         const char* getName() const noexcept override { return "KLS Entity Render Data System"; }
+        void describeDataflow(KLS_RenderSystemDataContract& contract) const override { contract.produces<KLS_MeshRenderItem>(); }
         bool prepareRender(const KLS_RenderFrameContext& frame, KLS_RenderData& output, std::string& error) override;
 
     private:

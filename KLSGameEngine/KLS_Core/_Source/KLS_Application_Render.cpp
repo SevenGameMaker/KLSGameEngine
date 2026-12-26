@@ -18,7 +18,6 @@
 #include <KLS_Core/KLS_Renderer/_Include/KLS_MeshRenderer.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_ClearRenderer.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_MeshVisibilitySystem.h>
-#include <KLS_Core/KLS_Renderer/_Include/myApp_Rendering_Systems.h>
 #include <KLS_Core/KLS_Driver/_Include/KLS_FrameGraph_ClearPass.h>
 
 #include <algorithm>
@@ -164,16 +163,23 @@ namespace KLS
 			m_CameraViewService.forgetCameraSelectionsForLevel(levelId);
 		}
 
-		bool KLS_Application::requestFrustumCullingEnabled(bool enabled) noexcept
-		{
-			auto* visibilitySystem = m_RenderPreparationGraph.findSystem<KLS_MeshVisibilitySystem>(
-				KLS_RenderPreparationScope::VIEW, KLS_MeshVisibilitySystem::kSystemName);
-			if (visibilitySystem == nullptr) return KLS_FAILURE;
-			visibilitySystem->requestFrustumCullingEnabled(enabled);
-			return KLS_SUCCESS;
-		}
+        bool KLS_Application::requestMeshVisibilityMode(KLS_MeshVisibilityMode mode, float maxDistance) noexcept
+        {
+            auto* visibilitySystem = m_RenderPreparationGraph.findSystem<KLS_MeshVisibilitySystem>(
+                KLS_RenderPreparationScope::VIEW, KLS_MeshVisibilitySystem::kSystemName);
+            return visibilitySystem != nullptr && visibilitySystem->requestMode(mode, maxDistance);
+        }
 
-		bool KLS_Application::isFrustumCullingEnabled() const noexcept
+        bool KLS_Application::requestFrustumCullingEnabled(bool enabled) noexcept
+        {
+            auto* visibilitySystem = m_RenderPreparationGraph.findSystem<KLS_MeshVisibilitySystem>(
+                KLS_RenderPreparationScope::VIEW, KLS_MeshVisibilitySystem::kSystemName);
+            if (visibilitySystem == nullptr) return KLS_FAILURE;
+            visibilitySystem->requestFrustumCullingEnabled(enabled);
+            return KLS_SUCCESS;
+        }
+
+        bool KLS_Application::isFrustumCullingEnabled() const noexcept
 		{
 			const auto* visibilitySystem = m_RenderPreparationGraph.findSystem<KLS_MeshVisibilitySystem>(
 				KLS_RenderPreparationScope::VIEW, KLS_MeshVisibilitySystem::kSystemName);
@@ -206,8 +212,11 @@ namespace KLS
 		{
 			if (m_Driver == nullptr) { return false; }
 
-			using ProfileClock = std::chrono::steady_clock;
-			const auto millisecondsSince = [](ProfileClock::time_point from) { return std::chrono::duration<double, std::milli>(ProfileClock::now() - from).count(); };
+            using ProfileClock = std::chrono::steady_clock;
+            const bool profileTiming = m_Diagnostics.isEnabled(KLS_DiagnosticLevel::TIMING);
+            const auto profileNow = [profileTiming]() { return profileTiming ? ProfileClock::now() : ProfileClock::time_point{}; };
+            const auto millisecondsSince = [profileTiming](ProfileClock::time_point from)
+            { return profileTiming ? std::chrono::duration<double, std::milli>(ProfileClock::now() - from).count() : 0.0; };
 			double sceneMs = 0.0;
 
 			int viewportWidth = 0;
@@ -227,7 +236,7 @@ namespace KLS
 			if (!m_RenderSceneDataPrepared || m_RenderSceneDataFrameIndex != m_RenderFrameIndex)
 			{
 				m_RenderSceneData.clear();
-				const auto sceneStart = ProfileClock::now();
+				const auto sceneStart = profileNow();
 				const KLS_RenderFrameContext sceneContext{
 					m_RenderFrameIndex, KLS_INVALID_WINDOW_ID, m_RenderDeltaSeconds, KLS_RenderViewContext{} };
 				if (!prepareRenderScene(sceneContext, m_RenderSceneData, pipelineError))
@@ -240,7 +249,7 @@ namespace KLS
 				m_RenderSceneDataFrameIndex = m_RenderFrameIndex;
 				m_RenderSceneDataPrepared = true;
 			}
-			const auto viewStart = ProfileClock::now();
+			const auto viewStart = profileNow();
 			const auto viewportDescriptions = getWindowViewports(window.getId());
 			auto& windowState = m_WindowRenderStates[window.getId()];
 			auto& viewData = windowState.m_ViewData;
@@ -286,7 +295,7 @@ namespace KLS
 			KLS_RenderFrameContext frameContext{ m_RenderFrameIndex, window.getId(), m_RenderDeltaSeconds, view, &viewSubmissions };
 			const KLS_RenderData& primaryViewData = *viewSubmissions.front().m_Data;
 			const double viewMs = millisecondsSince(viewStart);
-			const auto graphStart = ProfileClock::now();
+			const auto graphStart = profileNow();
 			KLS_FrameGraph& frameGraph = windowState.m_FrameGraph;
 			const bool hasRendererModules = m_RenderPipeline.rendererCount() != 0;
 			const std::uint64_t pipelineVersion = m_RenderPipeline.topologyVersion();
@@ -335,105 +344,71 @@ namespace KLS
 			}
 
 				const double graphMs = millisecondsSince(graphStart);
-				const auto executeStart = ProfileClock::now();
-				const bool executed = m_Driver->executeFrameGraph(window, frameGraph);
+				const auto executeStart = profileNow();
+				const bool executed = m_Driver->executeFrameGraph(window, frameGraph, m_RenderFrameIndex);
+                const double executeMs = millisecondsSince(executeStart);
+				if (executed) ++windowState.m_FrameGraphStats.m_ExecutionCount;
 
-				if (m_Verbose && executed)
-				{
-					FrameGraphStats& stats = windowState.m_FrameGraphStats;
-					const double executeMs = millisecondsSince(executeStart);
-					const KLS_DriverFrameStats driverStats = m_Driver->getLastFrameStats();
-					++stats.m_ExecutionCount;
-					++stats.m_SampleFrames;
-					const std::size_t sampleIndex = static_cast<std::size_t>(stats.m_SampleFrames - 1);
-					stats.m_SceneMs += sceneMs; stats.m_ViewMs += viewMs; stats.m_GraphMs += graphMs; stats.m_ExecuteMs += executeMs;
-					stats.m_MaxExecuteMs = (std::max)(stats.m_MaxExecuteMs, executeMs);
-					stats.m_FenceWaitMs += driverStats.m_FenceWaitMs; stats.m_AcquireWaitMs += driverStats.m_AcquireWaitMs;
-					stats.m_RecordMs += driverStats.m_RecordMs; stats.m_QueueSubmitMs += driverStats.m_QueueSubmitMs;
-					stats.m_QueuePresentMs += driverStats.m_QueuePresentMs; stats.m_SubmitPresentMs += driverStats.m_SubmitPresentMs;
-					stats.m_TotalSamples[sampleIndex] = sceneMs + viewMs + graphMs + executeMs;
-					stats.m_SceneSamples[sampleIndex] = sceneMs;
-					stats.m_ViewSamples[sampleIndex] = viewMs;
-					stats.m_GraphSamples[sampleIndex] = graphMs;
-					stats.m_ExecuteSamples[sampleIndex] = executeMs;
-					stats.m_FenceWaitSamples[sampleIndex] = driverStats.m_FenceWaitMs;
-					stats.m_AcquireWaitSamples[sampleIndex] = driverStats.m_AcquireWaitMs;
-					stats.m_RecordSamples[sampleIndex] = driverStats.m_RecordMs;
-					stats.m_QueueSubmitSamples[sampleIndex] = driverStats.m_QueueSubmitMs;
-					stats.m_QueuePresentSamples[sampleIndex] = driverStats.m_QueuePresentMs;
-					stats.m_SubmitPresentSamples[sampleIndex] = driverStats.m_SubmitPresentMs;
-					if (driverStats.m_HasGpuTimestamp && stats.m_GpuSampleFrames < FrameGraphStats::k_ProfileWindowFrames)
-					{
-						stats.m_GpuExecutionMs += driverStats.m_GpuExecutionMs;
-						stats.m_GpuExecutionSamples[static_cast<std::size_t>(stats.m_GpuSampleFrames++)] = driverStats.m_GpuExecutionMs;
-					}
-					stats.m_Draws += driverStats.m_DrawCalls; stats.m_Triangles += driverStats.m_Triangles;
-					stats.m_PipelineBinds += driverStats.m_PipelineBinds; stats.m_ResourceSetBinds += driverStats.m_ResourceSetBinds;
-					stats.m_RenderPasses += driverStats.m_RenderPasses; stats.m_Barriers += driverStats.m_Barriers; stats.m_Passes += driverStats.m_PassesExecuted;
-					if (stats.m_SampleFrames >= FrameGraphStats::k_ProfileWindowFrames) { reportFrameProfile(window.getId(), stats); }
-				}
+                if (executed && m_Diagnostics.isEnabled(KLS_DiagnosticLevel::BASIC))
+                {
+                    auto& stats = windowState.m_FrameGraphStats;
+                    if (!stats.m_Metrics[0])
+                    {
+                        const std::string category = "Render/Window " + std::to_string(window.getId()) + "/";
+                        constexpr const char* names[]{ "Scene preparation", "View preparation", "Frame graph", "Execute",
+                            "Fence wait", "Acquire wait", "Command recording", "Queue submit", "Queue present", "Submit and present",
+                            "GPU execution", "Passes", "Render passes", "Draw calls", "Triangles", "Pipeline binds",
+                            "Resource set binds", "Barriers", "Instances" };
+                        for (std::size_t i = 0; i < stats.m_Metrics.size(); ++i)
+                            stats.m_Metrics[i] = m_Diagnostics.registerMetric(category, names[i],
+                                i < 11 ? KLS_DiagnosticUnit::MILLISECONDS : KLS_DiagnosticUnit::COUNT,
+                                i == 10 ? KLS_DiagnosticDomain::GPU : i < 10 ? KLS_DiagnosticDomain::CPU : KLS_DiagnosticDomain::GENERAL);
+                    }
+                    const auto record = [&](std::size_t index, double value, std::uint64_t frame = 0)
+                    { m_Diagnostics.record(stats.m_Metrics[index], value, frame); };
+                    const auto driver = m_Driver->getLastFrameStats();
+                    if (profileTiming)
+                    {
+                        record(0, sceneMs, m_RenderFrameIndex); record(1, viewMs, m_RenderFrameIndex);
+                        record(2, graphMs, m_RenderFrameIndex); record(3, executeMs, m_RenderFrameIndex);
+                        record(4, driver.m_FenceWaitMs); record(5, driver.m_AcquireWaitMs);
+                        record(6, driver.m_RecordMs); record(7, driver.m_QueueSubmitMs);
+                        record(8, driver.m_QueuePresentMs); record(9, driver.m_SubmitPresentMs);
+                        // GPU timestamps belong to the completed submission, which may be an earlier frame.
+                        if (driver.m_HasGpuTimestamp) record(10, driver.m_GpuExecutionMs, driver.m_GpuFrameIndex);
+                    }
+                    record(11, driver.m_PassesExecuted, m_RenderFrameIndex);
+                    record(12, driver.m_RenderPasses, m_RenderFrameIndex);
+                    record(13, driver.m_DrawCalls, m_RenderFrameIndex);
+                    record(14, driver.m_Triangles, m_RenderFrameIndex);
+                    record(15, driver.m_PipelineBinds, m_RenderFrameIndex);
+                    record(16, driver.m_ResourceSetBinds, m_RenderFrameIndex);
+                    record(17, driver.m_Barriers, m_RenderFrameIndex);
+                    record(18, driver.m_InstancesDrawn, m_RenderFrameIndex);
+                    if (m_Verbose && ++stats.m_SampleFrames >= FrameGraphStats::k_ProfileWindowFrames)
+                        reportFrameProfile(window.getId(), stats);
+                }
 				return executed;
 		}
-		void KLS_Application::reportFrameProfile(KLS_WindowId windowId, FrameGraphStats& stats)
-		{
-			if (!m_Verbose) { return; }
-			if (stats.m_SampleFrames == 0) { return; }
-			const double frames = static_cast<double>(stats.m_SampleFrames);
-			const auto percentile = [count = static_cast<std::size_t>(stats.m_SampleFrames)](const auto& samples, double quantile)
-			{
-				auto ordered = samples;
-				std::sort(ordered.begin(), ordered.begin() + count);
-				const auto rank = static_cast<std::size_t>(std::ceil(quantile * static_cast<double>(count)));
-				return ordered[(std::max)(static_cast<std::size_t>(1), rank) - 1];
-			};
-			KLS_INFO("Frame profile window {} ({} frames, avg ms): scene {:.4f} view {:.4f} graph {:.4f} execute {:.4f} (max {:.4f}) | driver: fence-wait {:.4f} acquire-wait {:.4f} record {:.4f} queue-submit {:.4f} queue-present {:.4f} submit+present {:.4f}",
-				windowId, stats.m_SampleFrames, stats.m_SceneMs / frames, stats.m_ViewMs / frames, stats.m_GraphMs / frames,
-				stats.m_ExecuteMs / frames, stats.m_MaxExecuteMs, stats.m_FenceWaitMs / frames, stats.m_AcquireWaitMs / frames,
-				stats.m_RecordMs / frames, stats.m_QueueSubmitMs / frames, stats.m_QueuePresentMs / frames, stats.m_SubmitPresentMs / frames);
-			KLS_INFO("Render-path percentiles window {} (ms, nearest-rank): total p50 {:.4f} p95 {:.4f} | scene p50 {:.4f} p95 {:.4f} | view p50 {:.4f} p95 {:.4f} | graph p50 {:.4f} p95 {:.4f} | execute p50 {:.4f} p95 {:.4f}",
-				windowId, percentile(stats.m_TotalSamples, 0.50), percentile(stats.m_TotalSamples, 0.95),
-				percentile(stats.m_SceneSamples, 0.50), percentile(stats.m_SceneSamples, 0.95),
-				percentile(stats.m_ViewSamples, 0.50), percentile(stats.m_ViewSamples, 0.95),
-				percentile(stats.m_GraphSamples, 0.50), percentile(stats.m_GraphSamples, 0.95),
-				percentile(stats.m_ExecuteSamples, 0.50), percentile(stats.m_ExecuteSamples, 0.95));
-			KLS_INFO("Driver profile percentiles window {} (ms): fence-wait p50 {:.4f} p95 {:.4f} | acquire-wait p50 {:.4f} p95 {:.4f} | record p50 {:.4f} p95 {:.4f} | queue-submit p50 {:.4f} p95 {:.4f} | queue-present p50 {:.4f} p95 {:.4f} | submit+present p50 {:.4f} p95 {:.4f}",
-				windowId, percentile(stats.m_FenceWaitSamples, 0.50), percentile(stats.m_FenceWaitSamples, 0.95),
-				percentile(stats.m_AcquireWaitSamples, 0.50), percentile(stats.m_AcquireWaitSamples, 0.95),
-				percentile(stats.m_RecordSamples, 0.50), percentile(stats.m_RecordSamples, 0.95),
-				percentile(stats.m_QueueSubmitSamples, 0.50), percentile(stats.m_QueueSubmitSamples, 0.95),
-				percentile(stats.m_QueuePresentSamples, 0.50), percentile(stats.m_QueuePresentSamples, 0.95),
-				percentile(stats.m_SubmitPresentSamples, 0.50), percentile(stats.m_SubmitPresentSamples, 0.95));
-			if (stats.m_GpuSampleFrames > 0)
-			{
-				const auto gpuPercentile = [count = static_cast<std::size_t>(stats.m_GpuSampleFrames)](const auto& samples, double quantile)
-				{
-					auto ordered = samples;
-					std::sort(ordered.begin(), ordered.begin() + count);
-					const auto rank = static_cast<std::size_t>(std::ceil(quantile * static_cast<double>(count)));
-					return ordered[(std::max)(static_cast<std::size_t>(1), rank) - 1];
-				};
-				KLS_INFO("GPU execution timestamps window {} ({} completed frames, ms): avg {:.4f} p50 {:.4f} p95 {:.4f}",
-					windowId, stats.m_GpuSampleFrames, stats.m_GpuExecutionMs / static_cast<double>(stats.m_GpuSampleFrames),
-					gpuPercentile(stats.m_GpuExecutionSamples, 0.50), gpuPercentile(stats.m_GpuExecutionSamples, 0.95));
-			}
-			else { KLS_INFO("GPU execution timestamps window {} unavailable (no timestamp-capable Vulkan queue)", windowId); }
-			KLS_INFO("Frame counters window {} (avg per frame): passes {:.1f} render-passes {:.1f} draws {:.1f} triangles {:.1f} pipeline-binds {:.1f} resource-set-binds {:.1f} barriers {:.1f}",
-				windowId, static_cast<double>(stats.m_Passes) / frames, static_cast<double>(stats.m_RenderPasses) / frames, static_cast<double>(stats.m_Draws) / frames,
-				static_cast<double>(stats.m_Triangles) / frames, static_cast<double>(stats.m_PipelineBinds) / frames,
-				static_cast<double>(stats.m_ResourceSetBinds) / frames, static_cast<double>(stats.m_Barriers) / frames);
-			const std::uint64_t compiles = stats.m_CompileCount, executions = stats.m_ExecutionCount;
-			stats = {};
-			stats.m_CompileCount = compiles;
-			stats.m_ExecutionCount = executions;
-		}
-		void KLS_Application::resetFrameProfileStats()
-		{
-			for (auto& [windowId, state] : m_WindowRenderStates)
-			{
-				(void)windowId;
-				state.m_FrameGraphStats = FrameGraphStats{};
-			}
-		}
+        void KLS_Application::reportFrameProfile(KLS_WindowId windowId, FrameGraphStats& stats)
+        {
+            if (!m_Verbose) return;
+            const std::string category = "Render/Window " + std::to_string(windowId) + "/";
+            for (const auto& metric : m_Diagnostics.snapshot().m_Metrics)
+                if (metric.m_Category == category && metric.m_Count)
+                    KLS_INFO("Render window {} {}: avg {:.4f}, max {:.4f}, p95 {:.4f} ({} samples)",
+                        windowId, metric.m_Name, metric.m_Average, metric.m_Max, metric.m_P95, metric.m_Count);
+            stats.m_SampleFrames = 0;
+        }
+        void KLS_Application::resetFrameProfileStats()
+        {
+            m_Diagnostics.resetMetrics("Render/");
+            for (auto& [windowId, state] : m_WindowRenderStates)
+            {
+                (void)windowId;
+                state.m_FrameGraphStats.m_SampleFrames = 0;
+            }
+        }
 		bool KLS_Application::configureRenderView(KLS_Window& window, KLS_RenderViewContext& view, std::string& error)
 		{
 			error.clear();
@@ -475,7 +450,11 @@ namespace KLS
 		{
 			const auto backbuffer = graph.getBackbuffer();
 			if (!backbuffer.isValid()) { error = "HelloWorld framegraph has no imported backbuffer"; return false; }
-			(void)defaultClearColor; // clearing is contributed by the clear renderer module
+			// A presentation target needs defined contents even when the optional clear
+			// renderer is disabled or paused. Initialize it before overlay passes.
+			const auto& pipeline = getRenderPipeline();
+			if ((!pipeline.isRendererEnabled(KLS_ClearRenderer::k_Name) || pipeline.isRendererPaused(KLS_ClearRenderer::k_Name)) &&
+				!default_passes::addClearPass(graph, backbuffer, defaultClearColor, error)) return false;
 			if (!getRenderPipeline().contribute(frame, data, graph, error)) { return false; }
 			if (!graph.addPresentPass(backbuffer)) { error = "HelloWorld could not add the present pass"; return false; }
 			return true;

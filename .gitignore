@@ -84,3 +84,8 @@ cmake-build-*/
 
 /KLS.log
 /README.txt
+
+# Local diagnostics graph layouts
+KLS_PipelineGraph.json
+KLS_AOE_PipelineGraph.json
+KLS_HelloWorld_PipelineGraph.json

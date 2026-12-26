@@ -77,18 +77,18 @@ namespace KLS
             ImGui::End();
         }
 
-        bool Level_MainMenu::onEvent(const KLS_Event& event) { return KLS::core::KLS_Level::onEvent(event); }
-        bool Level_MainMenu::onLMousePressed(const KLS_Event& e) { return KLS::core::KLS_Level::onLMousePressed(e); }
-        bool Level_MainMenu::onMMousePressed(const KLS_Event& e) { return KLS::core::KLS_Level::onMMousePressed(e); }
-        bool Level_MainMenu::onRMousePressed(const KLS_Event& e) { return KLS::core::KLS_Level::onRMousePressed(e); }
-        bool Level_MainMenu::onLMouseReleased(const KLS_Event& e) { return KLS::core::KLS_Level::onLMouseReleased(e); }
-        bool Level_MainMenu::onMMouseReleased(const KLS_Event& e) { return KLS::core::KLS_Level::onMMouseReleased(e); }
-        bool Level_MainMenu::onRMouseReleased(const KLS_Event& e) { return KLS::core::KLS_Level::onRMouseReleased(e); }
-        bool Level_MainMenu::onMouseMoved(const KLS_Event& e) { return KLS::core::KLS_Level::onMouseMoved(e); }
-        bool Level_MainMenu::onMouseWheel(const KLS_Event& e) { return KLS::core::KLS_Level::onMouseWheel(e); }
-        bool Level_MainMenu::onEventKeyboard(const KLS_Event& e) { return KLS::core::KLS_Level::onEventKeyboard(e); }
-        bool Level_MainMenu::onKeyDown(const KLS_Event& e) { return KLS::core::KLS_Level::onKeyDown(e); }
-        bool Level_MainMenu::onKeyUp(const KLS_Event& e) { return KLS::core::KLS_Level::onKeyUp(e); }
+        bool Level_MainMenu::onEvent(const KLS_Event& event)        { return KLS::core::KLS_Level::onEvent(event); }
+        bool Level_MainMenu::onLMousePressed(const KLS_Event& e)    { return KLS::core::KLS_Level::onLMousePressed(e); }
+        bool Level_MainMenu::onMMousePressed(const KLS_Event& e)    { return KLS::core::KLS_Level::onMMousePressed(e); }
+        bool Level_MainMenu::onRMousePressed(const KLS_Event& e)    { return KLS::core::KLS_Level::onRMousePressed(e); }
+        bool Level_MainMenu::onLMouseReleased(const KLS_Event& e)   { return KLS::core::KLS_Level::onLMouseReleased(e); }
+        bool Level_MainMenu::onMMouseReleased(const KLS_Event& e)   { return KLS::core::KLS_Level::onMMouseReleased(e); }
+        bool Level_MainMenu::onRMouseReleased(const KLS_Event& e)   { return KLS::core::KLS_Level::onRMouseReleased(e); }
+        bool Level_MainMenu::onMouseMoved(const KLS_Event& e)       { return KLS::core::KLS_Level::onMouseMoved(e); }
+        bool Level_MainMenu::onMouseWheel(const KLS_Event& e)       { return KLS::core::KLS_Level::onMouseWheel(e); }
+        bool Level_MainMenu::onEventKeyboard(const KLS_Event& e)    { return KLS::core::KLS_Level::onEventKeyboard(e); }
+        bool Level_MainMenu::onKeyDown(const KLS_Event& e)          { return KLS::core::KLS_Level::onKeyDown(e); }
+        bool Level_MainMenu::onKeyUp(const KLS_Event& e)            { return KLS::core::KLS_Level::onKeyUp(e); }
 
         bool Level_MainMenu::createEntities()
         {

@@ -153,10 +153,12 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="001_HelloWorld.cpp" />
+    <ClCompile Include="HelloWorldFrameCounterSystem.cpp" />
     <ClCompile Include="myApp.cpp" />
     <ClCompile Include="myLevel.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="HelloWorldFrameCounterSystem.h" />
     <ClInclude Include="myApp.h" />
     <ClInclude Include="myLevel.h" />
   </ItemGroup>
@@ -174,5 +176,8 @@
   <Target Name="CopyTerrainShaderAssets" AfterTargets="Build">
     <MakeDir Directories="$(OutDir)Assets\Shaders\Terrain" />
     <Copy SourceFiles="$(ProjectDir)..\..\Assets\Shaders\Terrain\Terrain.hlsl;$(ProjectDir)..\..\Assets\Shaders\Terrain\Terrain.kshader;$(ProjectDir)..\..\Assets\Shaders\Terrain\Terrain.kshader.klsmeta" DestinationFolder="$(OutDir)Assets\Shaders\Terrain" SkipUnchangedFiles="true" />
+    <MakeDir Directories="$(OutDir)Assets\Shaders\ImGui;$(OutDir)Assets\Shaders\DebugBounds" />
+    <Copy SourceFiles="$(ProjectDir)..\..\Assets\Shaders\ImGui\ImGui.hlsl;$(ProjectDir)..\..\Assets\Shaders\ImGui\ImGui.kshader" DestinationFolder="$(OutDir)Assets\Shaders\ImGui" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)..\..\Assets\Shaders\DebugBounds\DebugBounds.hlsl;$(ProjectDir)..\..\Assets\Shaders\DebugBounds\DebugBounds.kshader;$(ProjectDir)..\..\Assets\Shaders\DebugBounds\DebugBounds.kshader.klsmeta" DestinationFolder="$(OutDir)Assets\Shaders\DebugBounds" SkipUnchangedFiles="true" />
   </Target>
 </Project>

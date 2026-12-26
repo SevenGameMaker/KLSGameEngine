@@ -49,6 +49,10 @@ namespace KLS::core
         KLS_ECSWorld* getECSWorld() noexcept { return m_IsInitialized ? &m_ECSWorld : nullptr; }
         const KLS_ECSWorld* getECSWorld() const noexcept { return m_IsInitialized ? &m_ECSWorld : nullptr; }
 
+        // Called after load, when the level world and resources exist. The manager
+        // owns the resulting set until this level is deactivated.
+        virtual bool registerSystems(KLS_SystemRegistrar&, std::string&) { return true; }
+
 		virtual void load() { /* Load level resources here */ }
 		virtual void unload() { /* Unload level resources here */ }
 
@@ -65,6 +69,10 @@ namespace KLS::core
 		virtual bool onEvent(const KLS_Event& event) override;
 
     private:
+        friend class KLS_LevelManager;
+        bool activateSystems(std::string& error);
+        void deactivateSystems() noexcept;
+        bool m_SystemsRegistered = false;
 		KLS_Application* m_Application = nullptr;
         int m_Id = 0;
         std::string m_Name;

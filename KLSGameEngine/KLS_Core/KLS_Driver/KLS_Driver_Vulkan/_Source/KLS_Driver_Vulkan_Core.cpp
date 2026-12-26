@@ -1190,7 +1190,7 @@ namespace KLS
 		}
 
 		bool KLS_Driver_Vulkan::renderWindow(KLS_Window& window, const KLS_ClearColor& color,
-			std::span<const KLS_TexturedQuad> quads, const KLS_FrameGraph* graph)
+			std::span<const KLS_TexturedQuad> quads, const KLS_FrameGraph* graph, std::uint64_t frameIndex)
 		{
 			std::lock_guard<std::mutex> lock(m_Mutex);
 			m_LastFrameStats = {};
@@ -1240,6 +1240,7 @@ namespace KLS
 					const std::uint64_t ticks = (timestamps[1] - timestamps[0]) & mask;
 					m_LastFrameStats.m_GpuExecutionMs = static_cast<double>(ticks) * m_TimestampPeriodNanoseconds / 1000000.0;
 					m_LastFrameStats.m_HasGpuTimestamp = true;
+                    m_LastFrameStats.m_GpuFrameIndex = frame.m_GpuFrameIndex;
 				}
 				else { KLS_WARN("Could not read completed GPU timestamp queries (VkResult {})", static_cast<int>(queryResult)); }
 			}
@@ -2180,6 +2181,7 @@ namespace KLS
 				return false;
 			}
 			frame.m_GpuTimestampPending = frame.m_GpuTimestampQueryPool != VK_NULL_HANDLE;
+            frame.m_GpuFrameIndex = frameIndex;
 
 			VkPresentInfoKHR presentInfo{};
 			presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;

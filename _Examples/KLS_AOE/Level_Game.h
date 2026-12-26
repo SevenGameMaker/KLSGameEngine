@@ -13,6 +13,9 @@
 #include <KLS_Core/KLS_ImGui/_Include/KLS_ImGui.h>
 
 #include "KLS_AOE_CommandSystem.h"
+#include "KLS_AOE_CommandDispatchSystem.h"
+#include "KLS_AOE_CommandPingSystem.h"
+#include "KLS_AOE_SimulationSystems.h"
 #include "KLS_AOE_GameDatabase.h"
 #include "KLS_AOE_GameState.h"
 #include "KLS_AOE_PlayerManager.h"
@@ -42,9 +45,9 @@ namespace KLS
             ~Level_Game() override;
 
             bool create(KLS_Application* app, int id, std::string name) override;
+            bool registerSystems(KLS_SystemRegistrar& registrar, std::string& error) override;
             void load() override;
             void unload() override;
-            bool preFrame(const KLS_SystemUpdateContext& context, std::string& error) override;
             bool cleanup() override;
 
             // ---------------------------------------------------------------------
@@ -132,6 +135,7 @@ namespace KLS
             KLS::KLS_NavigationManager* m_NavMgr = nullptr;
             KLS::KLS_OccupancyManager* m_OccupancyMgr = nullptr;
             KLS::core::KLS_CommandSystem* m_CmdSys = nullptr;
+            friend class ::KLS::KLS_AOE_CommandPingSystem;
             KLS::core::KLS_GameDatabase* m_Db = nullptr;
 
             KLS_AOE_PlayerManager m_Players;
@@ -144,7 +148,6 @@ namespace KLS
             std::vector<KLS::core::KLS_Entity> m_OwnedEntities;
 
             uint32_t m_NextEntityId = 1;
-            float m_TimeAccumulator = 0.0f;
 
             std::unordered_map<KLS::KLS_TerrainTileCoord, KLS::core::KLS_Entity> m_TerrainVisualEntities;
 

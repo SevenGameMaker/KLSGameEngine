@@ -20,7 +20,7 @@ namespace KLS
 		}
 
 
-		bool KLS_Driver_Vulkan::executeFrameGraph(KLS_Window& window, const KLS_FrameGraph& graph)
+		bool KLS_Driver_Vulkan::executeFrameGraph(KLS_Window& window, const KLS_FrameGraph& graph, std::uint64_t frameIndex)
 {
     if (!graph.isCompiled() || graph.getBackbufferWindowId() != window.getId() || graph.getPassCount() < 2)
     {
@@ -47,7 +47,7 @@ namespace KLS
         KLS_ERROR("Compiled framegraph does not end with a present pass");
         return false;
     }
-    return renderWindow(window, KLS_ClearColor{}, {}, &graph);
+    return renderWindow(window, KLS_ClearColor{}, {}, &graph, frameIndex);
 }
 bool KLS_Driver_Vulkan::drawTexturedQuad(KLS_Window& window, const KLS_Texture_GPU& texture, const KLS_ClearColor& color)
 		{

@@ -15,7 +15,8 @@
 #include <cmath>
 #include <filesystem>
 #include <string>
-#include <algorithm>
+#include <utility>
+#include <vector>
 
 namespace KLS
 {
@@ -135,9 +136,25 @@ namespace KLS
         void Level_Game::load()
         {
             KLS_Level::load();
-
             spawnTerrainVisuals();
             setupDefaultMap();
+
+        }
+
+        bool Level_Game::registerSystems(KLS_SystemRegistrar& registrar, std::string& error)
+        {
+            if (!m_CmdSys || !getApplication()) { error = "Command system is unavailable"; return false; }
+            auto* app = getApplication();
+            registrar.add(std::make_shared<KLS_AOE_CommandDispatchSystem>(app, *m_CmdSys), KLS_SystemPhase::FIXED_UPDATE);
+            registrar.add(std::make_shared<KLS_AOE_UnitUpdateSystem>(app, *m_CmdSys), KLS_SystemPhase::FIXED_UPDATE,
+                { KLS_AOE_CommandDispatchSystem::k_Name });
+            registrar.add(std::make_shared<KLS_AOE_ProductionSystem>(app, *m_CmdSys), KLS_SystemPhase::FIXED_UPDATE,
+                { KLS_AOE_UnitUpdateSystem::k_Name });
+            registrar.add(std::make_shared<KLS_AOE_EntityCleanupSystem>(app, *m_CmdSys), KLS_SystemPhase::FIXED_UPDATE,
+                { KLS_AOE_ProductionSystem::k_Name });
+            registrar.add(std::make_shared<KLS_AOE_CommandPingSystem>(app, *this));
+            registrar.add(std::make_shared<KLS_AOE_ViewportSystem>(app, *this, 1));
+            return true;
         }
 
         void Level_Game::setupDefaultMap()
@@ -152,7 +169,7 @@ namespace KLS
             for (int i = 0; i < 3; ++i) spawnUnit("Worker");
             spawnUnit("Soldier");   // one player soldier so you can test attacking too
 
-            // Enemy soldiers — cube mesh, owner 1.
+            // Enemy soldiers â€” cube mesh, owner 1.
             spawnUnitAt("Soldier", 25.0f, 25.0f, 1);
             spawnUnitAt("Soldier", 28.0f, 25.0f, 1);
             spawnUnitAt("Soldier", 25.0f, 28.0f, 1);
@@ -242,10 +259,7 @@ namespace KLS
 
             m_AttackTargeting = false;
             m_AttackMoveTargeting = false;
-
-            m_TimeAccumulator = 0.0f;
-
-            KLS_Level::unload();
+KLS_Level::unload();
         }
 
         bool Level_Game::cleanup()
@@ -263,30 +277,6 @@ namespace KLS
 
             return KLS_Level::cleanup();
         }
-
-        bool Level_Game::preFrame(const KLS_SystemUpdateContext& context, std::string& error)
-        {
-            if (!KLS_Level::preFrame(context, error)) return false;
-
-            m_TimeAccumulator += static_cast<float>(context.m_DeltaSeconds);
-            const float TICK_RATE = 0.05f;
-
-            while (m_TimeAccumulator >= TICK_RATE)
-            {
-                m_CmdSys->Tick(TICK_RATE);
-                m_TimeAccumulator -= TICK_RATE;
-            }
-
-            // Advance command pings (visual; frame-dt is fine).
-            for (auto& ping : m_Input.m_CommandPings) ping.m_Age += static_cast<float>(context.m_DeltaSeconds);
-            m_Input.m_CommandPings.erase(
-                std::remove_if(m_Input.m_CommandPings.begin(), m_Input.m_CommandPings.end(),
-                    [](const KLS_AOE_CommandPing& p) { return p.m_Age >= p.m_Duration; }),
-                m_Input.m_CommandPings.end());
-
-            return true;
-        }
-
         KLS::core::KLS_AssetId Level_Game::GetMeshAsset(const std::string& meshPath)
         {
             if (meshPath.empty()) return {};
@@ -322,17 +312,6 @@ namespace KLS
         {
             KLS_Level::ImGuiPreFrame(elapsedtime);
 
-            ImGuiViewport* vp = ImGui::GetMainViewport();
-            if (auto* world = getECSWorld(); world && vp)
-            {
-                world->forEach<KLSC_CameraControl_RTS>(
-                    [vp](KLS_Entity, KLSC_CameraControl_RTS& c)
-                    {
-                        c.m_ViewportW = static_cast<int>(vp->Size.x);
-                        c.m_ViewportH = static_cast<int>(vp->Size.y);
-                    });
-            }
-
             if (m_Hud) m_Hud->Draw();
             if (m_DebugOverlay)
             {
@@ -343,7 +322,7 @@ namespace KLS
 
         void Level_Game::OnCommandButtonClicked(const KLS::core::KLS_CommandDef& cmd)
         {
-            // All targeting/placement modes are mutually exclusive — entering
+            // All targeting/placement modes are mutually exclusive â€” entering
             // one disarms the others.
             auto disarm_modes = [this]()
                 {

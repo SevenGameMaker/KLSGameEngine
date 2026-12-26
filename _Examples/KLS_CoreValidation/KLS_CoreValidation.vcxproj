@@ -120,7 +120,7 @@
       <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>..\..\..\_Externals\esfw\efsw-master\include;..\..\..\_Externals\stb\stb;..\..\..\_Externals\glm\glm-master;..\..\..\_Externals\spdlog\include;..\..\..\_Externals\magic_enum-master\include;..\..\KLSGameEngine;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\..\..\_Externals\imgui\imgui;..\..\..\_Externals\ImGui-Node-editor\imgui-node-editor-master;..\..\..\_Externals\esfw\efsw-master\include;..\..\..\_Externals\stb\stb;..\..\..\_Externals\glm\glm-master;..\..\..\_Externals\spdlog\include;..\..\..\_Externals\magic_enum-master\include;..\..\KLSGameEngine;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -140,7 +140,7 @@
       <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>..\..\..\_Externals\esfw\efsw-master\include;..\..\..\_Externals\stb\stb;..\..\..\_Externals\glm\glm-master;..\..\..\_Externals\spdlog\include;..\..\..\_Externals\magic_enum-master\include;..\..\KLSGameEngine;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\..\..\_Externals\imgui\imgui;..\..\..\_Externals\ImGui-Node-editor\imgui-node-editor-master;..\..\..\_Externals\esfw\efsw-master\include;..\..\..\_Externals\stb\stb;..\..\..\_Externals\glm\glm-master;..\..\..\_Externals\spdlog\include;..\..\..\_Externals\magic_enum-master\include;..\..\KLSGameEngine;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>

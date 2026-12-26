@@ -331,6 +331,7 @@ namespace core
 		double m_SubmitPresentMs = 0.0;
 		// GPU duration from timestamp queries for the most recently completed submission (one frame delayed).
 		double m_GpuExecutionMs = 0.0;
+        std::uint64_t m_GpuFrameIndex = 0;
 		bool m_HasGpuTimestamp = false;
 	};
 
@@ -358,7 +359,7 @@ namespace core
 		virtual bool cleanup() { clearRetainedResources(); return KLS_FAILURE; }
 		virtual bool clearWindow(KLS_Window& window, const KLS_ClearColor& color) = 0;
 		// Executes a compiled backend-neutral graph and presents its backbuffer.
-		virtual bool executeFrameGraph(KLS_Window& window, const KLS_FrameGraph& graph) = 0;
+		virtual bool executeFrameGraph(KLS_Window& window, const KLS_FrameGraph& graph, std::uint64_t frameIndex = 0) = 0;
 		// Prototype path: clears the window, draws the texture aspect-fit as a quad, and presents. Superseded by the framegraph.
 		virtual bool drawTexturedQuad(KLS_Window& window, const KLS_Texture_GPU& texture, const KLS_ClearColor& color) = 0;
 		// Clears the window, draws the quads in order (later quads on top), and presents.

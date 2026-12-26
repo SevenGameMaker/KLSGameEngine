@@ -7,6 +7,7 @@
 #include <KLS_Core/_Include/_KLS_Enums.h>
 #include <KLS_Core/_Include/KLS_EngineCreationParameters.h>
 #include <KLS_Core/_Include/KLS_Timer.h>
+#include <KLS_Core/KLS_Diagnostics/_Include/KLS_Diagnostics.h>
 #include <KLS_Core/_Include/KLS_Window.h>
 #include <KLS_Core/_Include/KLS_WindowManager.h>
 #include <KLS_Core/_Include/KLS_EventHandler.h>
@@ -51,33 +52,15 @@ namespace KLS
 
 			bool m_Verbose = false;
 
-			// Render-path and driver timings stay with per-window render state; simulation systems do not own renderer profiling.
-			struct FrameGraphStats
-			{
-				static constexpr std::size_t k_ProfileWindowFrames = 600;
-				std::uint64_t m_CompileCount = 0;
-				std::uint64_t m_ExecutionCount = 0;
-				std::uint64_t m_SampleFrames = 0;
-				double m_SceneMs = 0.0, m_ViewMs = 0.0, m_GraphMs = 0.0, m_ExecuteMs = 0.0, m_MaxExecuteMs = 0.0;
-				double m_FenceWaitMs = 0.0, m_AcquireWaitMs = 0.0, m_RecordMs = 0.0;
-				double m_QueueSubmitMs = 0.0, m_QueuePresentMs = 0.0, m_SubmitPresentMs = 0.0;
-				double m_GpuExecutionMs = 0.0;
-				std::uint64_t m_GpuSampleFrames = 0;
-				std::uint64_t m_Draws = 0, m_Triangles = 0, m_PipelineBinds = 0, m_ResourceSetBinds = 0, m_RenderPasses = 0, m_Barriers = 0, m_Passes = 0;
-				std::array<double, k_ProfileWindowFrames> m_TotalSamples{};
-				std::array<double, k_ProfileWindowFrames> m_SceneSamples{};
-				std::array<double, k_ProfileWindowFrames> m_ViewSamples{};
-				std::array<double, k_ProfileWindowFrames> m_GraphSamples{};
-				std::array<double, k_ProfileWindowFrames> m_ExecuteSamples{};
-				std::array<double, k_ProfileWindowFrames> m_FenceWaitSamples{};
-				std::array<double, k_ProfileWindowFrames> m_AcquireWaitSamples{};
-				std::array<double, k_ProfileWindowFrames> m_RecordSamples{};
-				std::array<double, k_ProfileWindowFrames> m_QueueSubmitSamples{};
-				std::array<double, k_ProfileWindowFrames> m_QueuePresentSamples{};
-				std::array<double, k_ProfileWindowFrames> m_SubmitPresentSamples{};
-				std::array<double, k_ProfileWindowFrames> m_GpuExecutionSamples{};
-			};
-			void reportFrameProfile(KLS_WindowId windowId, FrameGraphStats& stats);
+            KLS_Diagnostics m_Diagnostics;
+            KLS_DiagnosticMetricId m_FrameTimeMetric = 0;
+            struct FrameGraphStats
+            {
+                static constexpr std::uint64_t k_ProfileWindowFrames = 600;
+                std::uint64_t m_CompileCount = 0, m_ExecutionCount = 0, m_SampleFrames = 0;
+                std::array<KLS_DiagnosticMetricId, 19> m_Metrics{};
+            };
+            void reportFrameProfile(KLS_WindowId windowId, FrameGraphStats& stats);
 			struct WindowTitleState { std::wstring m_BaseTitle; std::wstring m_LastTitle; bool m_Managed = false; };
 			struct WindowRenderState
 			{
@@ -167,6 +150,8 @@ namespace KLS
 			virtual bool create(KLS_EngineCreationParameters& params);
 
 			// final creation method
+            // Called once after engine services and default systems are ready.
+            virtual bool registerSystems(KLS_SystemRegistrar&, std::string&) { return true; }
 			virtual bool postCreate();
 
 			// Facade APIs keyed by render view, not by a fixed set of sample window IDs.
@@ -179,7 +164,8 @@ namespace KLS
 			// Coordinates are normalized to the client area. Empty restores the default full-window view.
 			bool setWindowViewports(KLS_WindowId windowId, const std::vector<KLS_ViewportRect>& viewports);
 			std::vector<KLS_ViewportRect> getWindowViewports(KLS_WindowId windowId) const;
-			bool requestFrustumCullingEnabled(bool enabled) noexcept;
+			bool requestMeshVisibilityMode(KLS_MeshVisibilityMode mode, float maxDistance = 2000.0f) noexcept;
+            bool requestFrustumCullingEnabled(bool enabled) noexcept;
 			bool isFrustumCullingEnabled() const noexcept;
 			bool requestSimulationPaused(bool paused) noexcept;
 			bool isSimulationPaused() const noexcept { return m_SimulationPaused; }
@@ -271,7 +257,13 @@ namespace KLS
 			void updateWindowPerformanceTitles(double elapsedSeconds);
 
 		public:
-			void setVerbose(bool value) { m_Verbose = value; m_RenderPreparationGraph.setVerbose(value); }
+			void setVerbose(bool value)
+            {
+                m_Verbose = value;
+                m_Diagnostics.setLevel(value ? KLS_DiagnosticLevel::TIMING : KLS_DiagnosticLevel::BASIC);
+            }
+            KLS_Diagnostics& getDiagnostics() noexcept { return m_Diagnostics; }
+            const KLS_Diagnostics& getDiagnostics() const noexcept { return m_Diagnostics; }
 			bool getVerbose() const { return m_Verbose; }
 		};
 

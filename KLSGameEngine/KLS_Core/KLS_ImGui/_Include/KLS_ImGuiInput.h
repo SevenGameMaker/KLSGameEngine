@@ -11,7 +11,7 @@ namespace KLS
 	namespace core
 	{
 		// Feeds the engine's per-window input events into Dear ImGui without replacing the Win32 WndProc.
-		class KLS_AOE_ImGuiInput final
+		class KLS_ImGuiInput final
 		{
 		public:
 			void handleEvent(const KLS::core::KLS_Event& event);

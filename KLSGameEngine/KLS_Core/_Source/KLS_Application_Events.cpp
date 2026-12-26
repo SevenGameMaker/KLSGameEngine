@@ -18,7 +18,6 @@
 #include <KLS_Core/KLS_Renderer/_Include/KLS_MeshRenderer.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_ClearRenderer.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_MeshVisibilitySystem.h>
-#include <KLS_Core/KLS_Renderer/_Include/myApp_Rendering_Systems.h>
 #include <KLS_Core/KLS_Driver/_Include/KLS_FrameGraph_ClearPass.h>
 
 #include <algorithm>

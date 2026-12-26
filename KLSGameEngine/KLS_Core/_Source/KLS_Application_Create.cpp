@@ -15,11 +15,12 @@
 #include <KLS_Core/KLS_Renderer/_Include/KLS_EntityRenderData.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_MaterialAssetResolveSystem.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_MeshAssetResolveSystem.h>
+#include <KLS_Core/KLS_Renderer/_Include/KLS_MeshBoundsResolveSystem.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_MeshDrawGroupingSystem.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_MeshRenderer.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_ClearRenderer.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_MeshVisibilitySystem.h>
-#include <KLS_Core/KLS_Renderer/_Include/myApp_Rendering_Systems.h>
+#include <KLS_Core/KLS_Renderer/_Include/KLS_MeshPipelineSystem.h>
 #include <KLS_Core/KLS_Driver/_Include/KLS_FrameGraph_ClearPass.h>
 #include <KLS_Core/KLS_ECS/_Include/KLS_ECS.h>
 #include <KLS_Core/KLS_ECS/_Include/KLS_ECSComponents.h>
@@ -113,13 +114,24 @@ namespace KLS
 		{
 			// log this activity	
 			KLS_TRACE("KLS_Application::postCreate()");
-
-			m_ImGui = new KLS_ImGui();
-			m_ImGui->initalize();
-			KLS_CHECK(m_ImGui->create(this), "KLS_Application::postCreate() failed to create ImGui", KLS_FAILURE);
-			KLS_CHECK(m_ImGui->postCreate(), "KLS_Application::postCreate() failed to post-create ImGui", KLS_FAILURE);
-
-			setVerbose(m_Verbose);
+			const bool hasAnyGraphicsService = m_Driver != nullptr || m_AssetManager != nullptr || m_DerivedAssets != nullptr;
+			const bool hasAllGraphicsServices = m_Driver != nullptr && m_AssetManager != nullptr && m_DerivedAssets != nullptr;
+			if (hasAnyGraphicsService && !hasAllGraphicsServices)
+			{
+				KLS_ERROR("KLS_Application::postCreate() has a partially initialized graphics service set");
+				return KLS_FAILURE;
+			}
+			if (hasAllGraphicsServices)
+			{
+				m_ImGui = new KLS_ImGui();
+				m_ImGui->initalize();
+				KLS_CHECK(m_ImGui->create(this), "KLS_Application::postCreate() failed to create ImGui", KLS_FAILURE);
+				KLS_CHECK(m_ImGui->postCreate(), "KLS_Application::postCreate() failed to post-create ImGui", KLS_FAILURE);
+			}
+			else
+			{
+				KLS_INFO("KLS_Application::postCreate() running without graphics services; ImGui initialization skipped");
+			}
 
 			if (m_GameDatabase)
 			{
@@ -129,6 +141,15 @@ namespace KLS
 					return KLS_FAILURE;
 				}
 			}
+
+            KLS_SystemRegistrar applicationSystems;
+            std::string registrationError;
+            if (!registerSystems(applicationSystems, registrationError) ||
+                !std::move(applicationSystems).install(m_SystemManager_Entities, "KLS.Application", registrationError))
+            {
+                KLS_ERROR("Application system registration failed: {}", registrationError);
+                return false;
+            }
 
 			// set the mode to running
 			m_Mode = KLS_MODE::KLSM_RUNNING;
@@ -305,20 +326,32 @@ namespace KLS
 				return false;
 			}
 
-			if (!m_RenderPreparationGraph.addSystem(std::make_shared<KLS::core::KLS_MeshAssetResolveSystem>(*getAssetManager(), *getDerivedAssets(), assetDirectory / "Textures"), KLS::core::KLS_RenderPreparationScope::SCENE, systemError, { "KLS Entity Render Data System" }))
+			if (!m_RenderPreparationGraph.addSystem(std::make_shared<KLS::core::KLS_MeshBoundsResolveSystem>(*getAssetManager()), KLS::core::KLS_RenderPreparationScope::SCENE, systemError, { "KLS Entity Render Data System" }))
 			{
-				KLS_ERROR("Failed to register mesh asset resolution system: {}", systemError);
+				KLS_ERROR("Failed to register CPU mesh bounds system: {}", systemError);
 				return false;
 			}
 
-			auto meshVisibilitySystem = std::make_shared<KLS::core::KLS_MeshVisibilitySystem>(this, m_Params.m_EnableFrustumCulling);
+			auto meshVisibilitySystem = std::make_shared<KLS::core::KLS_MeshVisibilitySystem>(this, m_Params.m_EnableFrustumCulling ? KLS::core::KLS_MeshVisibilityMode::FRUSTUM : KLS::core::KLS_MeshVisibilityMode::NONE);
+            if (!m_RenderPreparationGraph.addSystem(std::make_shared<KLS_MeshVisibilityFallbackSystem>(this),
+                KLS_RenderPreparationScope::VIEW, systemError))
+            {
+                KLS_ERROR("Failed to register mesh visibility fallback: {}", systemError);
+                return false;
+            }
 			if (!m_RenderPreparationGraph.addSystem(meshVisibilitySystem, KLS::core::KLS_RenderPreparationScope::VIEW, systemError))
 			{
 				KLS_ERROR("Failed to register mesh visibility system: {}", systemError);
 				return false;
 			}
 
-			if (getAssetManager() == nullptr || !m_RenderPreparationGraph.addSystem(std::make_shared<KLS::core::KLS_MaterialAssetResolveSystem>(*getAssetManager()), KLS::core::KLS_RenderPreparationScope::VIEW, systemError, { "KLS Mesh Visibility System" }))
+			if (!m_RenderPreparationGraph.addSystem(std::make_shared<KLS::core::KLS_MeshAssetResolveSystem>(*getAssetManager(), *getDerivedAssets(), assetDirectory / "Textures"), KLS::core::KLS_RenderPreparationScope::VIEW, systemError, { "KLS Mesh Visibility System" }))
+			{
+				KLS_ERROR("Failed to register visible mesh GPU resolution system: {}", systemError);
+				return false;
+			}
+
+			if (getAssetManager() == nullptr || !m_RenderPreparationGraph.addSystem(std::make_shared<KLS::core::KLS_MaterialAssetResolveSystem>(*getAssetManager()), KLS::core::KLS_RenderPreparationScope::VIEW, systemError, { "KLS Mesh Asset Resolve System" }))
 			{
 				KLS_ERROR("Failed to register material asset resolution system: {}", systemError);
 				return false;
@@ -375,7 +408,7 @@ namespace KLS
 
 				const std::string systemName = shaderPath.stem().string() + " Mesh Pipeline System";
 				if (getDriver() == nullptr || getDerivedAssets() == nullptr || !m_RenderPreparationGraph.addSystem(
-					std::make_shared<MeshPipelineSystem>(systemName, *getAssetManager(), *getDerivedAssets(), *getDriver(),
+					KLS_CreateMeshPipelineSystem(systemName, *getAssetManager(), *getDerivedAssets(), *getDriver(),
 						getPipelineVariantCache(), shaderGPUAssetId, shaderAssetId, m_ShaderAssetId),
 					KLS::core::KLS_RenderPreparationScope::VIEW, systemError, { "KLS Material Asset Resolve System" }))
 				{

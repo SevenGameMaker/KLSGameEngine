@@ -160,6 +160,13 @@
   <ItemGroup>
     <ClCompile Include="KLS_AOEApp.cpp" Condition="'$(Platform)'=='x64'" />
     <ClCompile Include="KLS_AOE.cpp" />
+    <ClCompile Include="KLS_AOE_SystemsPanel.cpp" />
+    <ClCompile Include="KLS_AOE_CommandDispatchSystem.cpp" />
+    <ClCompile Include="KLS_AOE_CommandPingSystem.cpp" />
+    <ClCompile Include="KLS_AOE_UnitUpdateSystem.cpp" />
+    <ClCompile Include="KLS_AOE_ProductionSystem.cpp" />
+    <ClCompile Include="KLS_AOE_EntityCleanupSystem.cpp" />
+    <ClCompile Include="KLS_AOE_ViewportSystem.cpp" />
     <ClCompile Include="KLS_AOE_CommandSystem_Attack.cpp" />
     <ClCompile Include="KLS_AOE_CommandSystem_AttackMove.cpp" />
     <ClCompile Include="KLS_AOE_CommandSystem_Build.cpp" />
@@ -193,7 +200,11 @@
     <ClCompile Include="test6.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="KLS_AOE_SystemsPanel.h" />
     <ClInclude Include="KLS_AOEApp.h" Condition="'$(Platform)'=='x64'" />
+    <ClInclude Include="KLS_AOE_CommandDispatchSystem.h" />
+    <ClInclude Include="KLS_AOE_CommandPingSystem.h" />
+    <ClInclude Include="KLS_AOE_SimulationSystems.h" />
     <ClInclude Include="KLS_AOE_CommandSystem.h" />
     <ClInclude Include="KLS_AOE_DataDefinitions.h" />
     <ClInclude Include="KLS_AOE_ECS.h" />
@@ -216,9 +227,9 @@
       <Project>{1a10a219-7358-4ddd-bde8-9ddb5d49ab21}</Project>
     </ProjectReference>
   </ItemGroup>
-  <Target Name="CopyAoeImGuiShaderAssets" AfterTargets="Build" Condition="'$(Platform)'=='x64'">
-    <MakeDir Directories="$(OutDir)Assets\Shaders\AOEImGui" />
-    <Copy SourceFiles="$(ProjectDir)..\..\Assets\Shaders\AOEImGui\AOEImGui.hlsl;$(ProjectDir)..\..\Assets\Shaders\AOEImGui\AOEImGui.kshader" DestinationFolder="$(OutDir)Assets\Shaders\AOEImGui" SkipUnchangedFiles="true" />
+  <Target Name="CopyImGuiShaderAssets" AfterTargets="Build" Condition="'$(Platform)'=='x64'">
+    <MakeDir Directories="$(OutDir)Assets\Shaders\ImGui" />
+    <Copy SourceFiles="$(ProjectDir)..\..\Assets\Shaders\ImGui\ImGui.hlsl;$(ProjectDir)..\..\Assets\Shaders\ImGui\ImGui.kshader" DestinationFolder="$(OutDir)Assets\Shaders\ImGui" SkipUnchangedFiles="true" />
   </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

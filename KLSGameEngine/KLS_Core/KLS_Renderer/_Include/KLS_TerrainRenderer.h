@@ -3,6 +3,7 @@
 #include <KLS_Core/KLS_AssetManager/_Include/KLS_DerivedAssetManager.h>
 #include <KLS_Core/KLS_Driver/_Include/KLS_Driver.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_RenderPipeline.h>
+#include <KLS_Core/KLS_Renderer/_Include/KLS_TerrainSystem.h>
 
 #include <cstdint>
 #include <array>
@@ -23,7 +24,10 @@ namespace KLS::core
         const char* getName() const noexcept override { return k_Name; }
         KLS_RenderStage getStage() const noexcept override { return KLS_RenderStage::OPAQUE_GEOMETRY; }
         bool isViewScoped() const noexcept override { return true; }
-        std::vector<std::string> getDependencies() const override { return { "KLS Clear Renderer" }; }
+        void describeDataflow(KLS_RenderSystemDataContract& contract) const override
+        {
+            contract.require<KLS_TerrainViewPacket>();
+        }
         bool addPasses(const KLS_RenderFrameContext&, const KLS_RenderData&, KLS_FrameGraph&, std::string&) override;
         bool updatePasses(const KLS_RenderFrameContext&, const KLS_RenderData&, KLS_FrameGraph&,
             bool& topologyChanged, std::string&) override;

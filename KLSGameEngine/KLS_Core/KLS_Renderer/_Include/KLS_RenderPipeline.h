@@ -1,5 +1,7 @@
 #pragma once
 
+#include <KLS_Core/KLS_Diagnostics/_Include/KLS_DiagnosticTrace.h>
+
 #include <KLS_Core/KLS_Driver/_Include/KLS_FrameGraph.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_RenderData.h>
 #include <KLS_Core/_Include/KLS_Logger.h>
@@ -8,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
@@ -94,6 +97,7 @@ namespace KLS::core
         virtual ~KLS_RendererModule() = default;
         virtual const char* getName() const noexcept = 0;
         virtual KLS_RenderStage getStage() const noexcept { return KLS_RenderStage::OPAQUE_GEOMETRY; }
+        virtual void describeDataflow(KLS_RenderSystemDataContract&) const {}
         // View-scoped modules contribute/update once for each view in a window graph.
         virtual bool isViewScoped() const noexcept { return false; }
         // Names of modules that must contribute their passes before this one (same or earlier stage).
@@ -107,6 +111,7 @@ namespace KLS::core
     // object owns renderer modules and their graph-contribution/update phases.
     class KLS_RenderPipeline final
     {
+        friend class KLS_SystemManager;
     public:
         // Add/remove changes the pass topology; register during setup. Use requestRendererEnabled
         // when toggling a module while the application is running.
@@ -140,9 +145,18 @@ namespace KLS::core
                     error = "Renderer dependencies must be unique and cannot depend on the module itself";
                     return false;
                 }
-                if (!getEffectiveEnabledState(dependency))
+
+            }
+            KLS_RenderSystemDataContract dataflow;
+            renderer->describeDataflow(dataflow);
+            for (std::size_t inputIndex = 0; inputIndex < dataflow.m_Inputs.size(); ++inputIndex)
+            {
+                const auto duplicate = std::find_if(dataflow.m_Inputs.begin(), dataflow.m_Inputs.begin() + inputIndex,
+                    [&dataflow, inputIndex](const KLS_RenderPacketInput& input)
+                    { return input.m_Type == dataflow.m_Inputs[inputIndex].m_Type; });
+                if (duplicate != dataflow.m_Inputs.begin() + inputIndex)
                 {
-                    error = "Renderer dependency '" + dependency + "' must be registered and enabled first";
+                    error = "Renderer module '" + name + "' declares an input packet more than once";
                     return false;
                 }
             }
@@ -160,6 +174,29 @@ namespace KLS::core
             return true;
         }
 
+        bool requestAddRenderer(std::shared_ptr<KLS_RendererModule> renderer)
+        {
+            if (!renderer) return false;
+            m_PendingMutations.emplace_back([this, renderer = std::move(renderer)]
+            {
+                std::string error;
+                if (!addRenderer(renderer, error)) KLS_ERROR("Queued renderer addition failed at frame boundary: {}", error);
+            });
+            return true;
+        }
+
+        bool requestRemoveRenderer(std::string name)
+        {
+            if (name.empty()) return false;
+            m_PendingMutations.emplace_back([this, name = std::move(name)]
+            {
+                std::string error;
+                if (!removeRenderer(name, error)) KLS_ERROR("Queued renderer removal failed at frame boundary: {}", error);
+            });
+            return true;
+        }
+        // Replace a complete owner set at the next frame boundary. Invalid sets leave the active pipeline intact.
+        bool requestReplaceOwner(std::string owner, std::vector<std::shared_ptr<KLS_RendererModule>> renderers);
         // Requests an enabled-state change for the next application frame boundary.
         bool requestRendererEnabled(const std::string& name, bool enabled)
         {
@@ -167,27 +204,28 @@ namespace KLS::core
                 { return candidate.m_Name == name; });
             if (entry == m_Entries.end()) { return false; }
 
-            if (enabled)
-            {
-                for (const std::string& dependency : entry->m_Module->getDependencies())
-                {
-                    if (!getEffectiveEnabledState(dependency)) { return false; }
-                }
-            }
-            else
-            {
-                for (const Entry& candidate : m_Entries)
-                {
-                    if (candidate.m_Name == name || !getEffectiveEnabledState(candidate.m_Name)) { continue; }
-                    const std::vector<std::string> dependencies = candidate.m_Module->getDependencies();
-                    if (std::find(dependencies.begin(), dependencies.end(), name) != dependencies.end()) { return false; }
-                }
-            }
-
             const auto pending = std::find_if(m_PendingStates.begin(), m_PendingStates.end(), [&name](const PendingState& state)
                 { return state.m_Name == name; });
             if (pending != m_PendingStates.end()) { pending->m_Enabled = enabled; }
             else { m_PendingStates.push_back({ name, enabled }); }
+            return true;
+        }
+
+        // Pausing preserves registration and dependencies but skips this module at the next boundary.
+        bool requestRendererPaused(const std::string& name, bool paused)
+        {
+            const auto found = std::find_if(m_Entries.begin(), m_Entries.end(), [&name](const Entry& candidate)
+                { return candidate.m_Name == name; });
+            if (found == m_Entries.end()) return false;
+            m_PendingMutations.emplace_back([this, name, paused]
+            {
+                const auto entry = std::find_if(m_Entries.begin(), m_Entries.end(), [&name](const Entry& candidate)
+                    { return candidate.m_Name == name; });
+                if (entry == m_Entries.end()) return;
+                entry->m_Paused = paused;
+                rebuildOrder();
+                KLS_INFO("Renderer module '{}' {} at frame boundary", name, paused ? "paused" : "resumed");
+            });
             return true;
         }
 
@@ -199,6 +237,9 @@ namespace KLS::core
 
         void applyPendingChanges()
         {
+            std::vector<std::function<void()>> mutations;
+            mutations.swap(m_PendingMutations);
+            for (auto& mutation : mutations) mutation();
             bool changed = false;
             for (const PendingState& pending : m_PendingStates)
             {
@@ -211,11 +252,26 @@ namespace KLS::core
             }
             m_PendingStates.clear();
             if (changed) { rebuildOrder(); }
+            std::vector<PendingOwner> owners;
+            owners.swap(m_PendingOwners);
+            for (const auto& owner : owners)
+            {
+                std::string error;
+                if (!replaceOwner(owner.m_Name, owner.m_Renderers, error))
+                    KLS_ERROR("Renderer owner '{}' replacement rejected at frame boundary: {}", owner.m_Name, error);
+            }
         }
 
         bool isRendererEnabled(const std::string& name) const noexcept
         {
             return getEffectiveEnabledState(name);
+        }
+
+        bool isRendererPaused(const std::string& name) const noexcept
+        {
+            const auto entry = std::find_if(m_Entries.begin(), m_Entries.end(), [&name](const Entry& candidate)
+                { return candidate.m_Name == name; });
+            return entry != m_Entries.end() && entry->m_Paused;
         }
 
         bool removeRenderer(const std::string& name)
@@ -229,17 +285,6 @@ namespace KLS::core
             error.clear();
             const auto found = std::find_if(m_Entries.begin(), m_Entries.end(), [&name](const Entry& entry) { return entry.m_Name == name; });
             if (found == m_Entries.end()) { error = "No renderer module with this name is registered"; return false; }
-            const auto dependent = std::find_if(m_Entries.begin(), m_Entries.end(), [&name](const Entry& entry)
-            {
-                if (entry.m_Name == name) { return false; }
-                const std::vector<std::string> dependencies = entry.m_Module->getDependencies();
-                return std::find(dependencies.begin(), dependencies.end(), name) != dependencies.end();
-            });
-            if (dependent != m_Entries.end())
-            {
-                error = "Cannot remove renderer module '" + name + "' while module '" + dependent->m_Name + "' depends on it";
-                return false;
-            }
             m_PendingStates.erase(std::remove_if(m_PendingStates.begin(), m_PendingStates.end(), [&name](const PendingState& state)
                 { return state.m_Name == name; }), m_PendingStates.end());
             m_Entries.erase(found);
@@ -262,6 +307,8 @@ namespace KLS::core
             return names;
         }
 
+        void bindDiagnostics(KLS_Diagnostics* diagnostics) noexcept { m_Diagnostics = diagnostics; }
+
         bool contribute(const KLS_RenderFrameContext& frame, const KLS_RenderData& data, KLS_FrameGraph& graph, std::string& error) const
         {
             error.clear();
@@ -269,7 +316,8 @@ namespace KLS::core
             for (const std::size_t index : m_Order)
             {
                 const auto& renderer = m_Entries[index].m_Module;
-                if (!contributeEntry(*renderer, frame, data, graph, error))
+                if (m_Entries[index].m_Paused) continue;
+                if (!contributeEntry(*renderer, frame, data, graph, error, m_Entries[index], m_Diagnostics))
                 {
                     return false;
                 }
@@ -285,8 +333,9 @@ namespace KLS::core
             for (const std::size_t index : m_Order)
             {
                 const auto& renderer = m_Entries[index].m_Module;
+                if (m_Entries[index].m_Paused) continue;
                 bool rendererTopologyChanged = false;
-                if (!updateEntry(*renderer, frame, data, graph, rendererTopologyChanged, error))
+                if (!updateEntry(*renderer, frame, data, graph, rendererTopologyChanged, error, m_Entries[index], m_Diagnostics))
                 {
                     return false;
                 }
@@ -296,7 +345,9 @@ namespace KLS::core
         }
         void clear() noexcept
         {
+            m_PendingOwners.clear();
             m_PendingStates.clear();
+            m_PendingMutations.clear();
             if (m_Entries.empty()) { return; }
             m_Entries.clear();
             rebuildOrder();
@@ -304,15 +355,35 @@ namespace KLS::core
 
         std::size_t rendererCount() const noexcept { return m_Entries.size(); }
         std::size_t enabledRendererCount() const noexcept { return m_Order.size(); }
+        void invalidateTopology() noexcept { ++m_TopologyVersion; }
         std::uint64_t topologyVersion() const noexcept { return m_TopologyVersion; }
 
     private:
+        struct Entry;
         static bool contributeEntry(KLS_RendererModule& renderer, const KLS_RenderFrameContext& frame,
-            const KLS_RenderData& data, KLS_FrameGraph& graph, std::string& error)
+            const KLS_RenderData& data, KLS_FrameGraph& graph, std::string& error,
+            const Entry& entry, KLS_Diagnostics* diagnostics)
         {
             const auto add = [&](const KLS_RenderFrameContext& context, const KLS_RenderData& packets)
             {
-                if (renderer.addPasses(context, packets, graph, error)) return true;
+                const bool tracing = diagnostics && diagnostics->isEnabled(KLS_DiagnosticLevel::BASIC);
+                const bool detailed = tracing && diagnostics->isEnabled(KLS_DiagnosticLevel::DETAILED);
+                if (!inputsAvailable(renderer, packets))
+                {
+                    if (tracing) entry.m_Trace.skip(context.m_FrameIndex, KLS_DiagnosticExecutionStatus::MissingInput);
+                    return true;
+                }
+                if (!validateInputs(renderer, packets, error)) return false;
+                KLS_RenderSystemDataContract contract;
+                if (detailed) renderer.describeDataflow(contract);
+                if (tracing) entry.m_Trace.begin(context.m_FrameIndex, contract, packets, detailed);
+                if (diagnostics && diagnostics->isEnabled(KLS_DiagnosticLevel::TIMING) && !entry.m_TimingMetric)
+                    entry.m_TimingMetric = diagnostics->registerMetric("Systems/Renderer", entry.m_Owner + "/" + entry.m_Name,
+                        KLS_DiagnosticUnit::MILLISECONDS, KLS_DiagnosticDomain::CPU);
+                KLS_DiagnosticScope timing(diagnostics, entry.m_TimingMetric, context.m_FrameIndex);
+                const bool success = renderer.addPasses(context, packets, graph, error);
+                if (tracing) entry.m_Trace.finish(contract, packets, success, detailed);
+                if (success) return true;
                 if (error.empty())
                 {
                     const char* name = renderer.getName();
@@ -335,11 +406,29 @@ namespace KLS::core
         }
 
         static bool updateEntry(KLS_RendererModule& renderer, const KLS_RenderFrameContext& frame,
-            const KLS_RenderData& data, KLS_FrameGraph& graph, bool& topologyChanged, std::string& error)
+            const KLS_RenderData& data, KLS_FrameGraph& graph, bool& topologyChanged, std::string& error,
+            const Entry& entry, KLS_Diagnostics* diagnostics)
         {
             const auto update = [&](const KLS_RenderFrameContext& context, const KLS_RenderData& packets, bool& changed)
             {
-                if (renderer.updatePasses(context, packets, graph, changed, error)) return true;
+                const bool tracing = diagnostics && diagnostics->isEnabled(KLS_DiagnosticLevel::BASIC);
+                const bool detailed = tracing && diagnostics->isEnabled(KLS_DiagnosticLevel::DETAILED);
+                if (!inputsAvailable(renderer, packets))
+                {
+                    if (tracing) entry.m_Trace.skip(context.m_FrameIndex, KLS_DiagnosticExecutionStatus::MissingInput);
+                    return true;
+                }
+                if (!validateInputs(renderer, packets, error)) return false;
+                KLS_RenderSystemDataContract contract;
+                if (detailed) renderer.describeDataflow(contract);
+                if (tracing) entry.m_Trace.begin(context.m_FrameIndex, contract, packets, detailed);
+                if (diagnostics && diagnostics->isEnabled(KLS_DiagnosticLevel::TIMING) && !entry.m_TimingMetric)
+                    entry.m_TimingMetric = diagnostics->registerMetric("Systems/Renderer", entry.m_Owner + "/" + entry.m_Name,
+                        KLS_DiagnosticUnit::MILLISECONDS, KLS_DiagnosticDomain::CPU);
+                KLS_DiagnosticScope timing(diagnostics, entry.m_TimingMetric, context.m_FrameIndex);
+                const bool success = renderer.updatePasses(context, packets, graph, changed, error);
+                if (tracing) entry.m_Trace.finish(contract, packets, success, detailed);
+                if (success) return true;
                 if (error.empty())
                 {
                     const char* name = renderer.getName();
@@ -363,6 +452,32 @@ namespace KLS::core
             return update(frame, data, topologyChanged);
         }
 
+        static bool inputsAvailable(const KLS_RendererModule& renderer, const KLS_RenderData& packets)
+        {
+            KLS_RenderSystemDataContract contract;
+            renderer.describeDataflow(contract);
+            for (const auto& input : contract.m_Inputs)
+                if (input.m_Required && !packets.isAvailable(input.m_Type)) return false;
+            return true;
+        }
+
+        static bool validateInputs(const KLS_RendererModule& renderer, const KLS_RenderData& packets,
+            std::string& error)
+        {
+            KLS_RenderSystemDataContract contract;
+            renderer.describeDataflow(contract);
+            for (const KLS_RenderPacketInput& input : contract.m_Inputs)
+            {
+                if (input.m_Required && !packets.hasChannelType(input.m_Type))
+                {
+                    const char* rawName = renderer.getName();
+                    error = std::string("Renderer module ") + (rawName != nullptr ? rawName : "<unnamed>") +
+                        " is missing a required render packet";
+                    return false;
+                }
+            }
+            return true;
+        }
         struct PendingState
         {
             std::string m_Name;
@@ -374,7 +489,18 @@ namespace KLS::core
             std::shared_ptr<KLS_RendererModule> m_Module;
             std::string m_Name;
             bool m_Enabled = true;
+            bool m_Paused = false;
+            std::string m_Owner;
+            mutable KLS_DiagnosticMetricId m_TimingMetric = 0;
+            mutable KLS_DiagnosticTrace m_Trace;
         };
+        struct PendingOwner
+        {
+            std::string m_Name;
+            std::vector<std::shared_ptr<KLS_RendererModule>> m_Renderers;
+        };
+        bool replaceOwner(const std::string& owner,
+            const std::vector<std::shared_ptr<KLS_RendererModule>>& renderers, std::string& error);
 
         bool getEffectiveEnabledState(const std::string& name) const noexcept
         {
@@ -398,10 +524,28 @@ namespace KLS::core
             const std::size_t count = m_Entries.size();
             std::vector<std::vector<std::size_t>> dependents(count);
             std::vector<std::size_t> indegree(count, 0);
+            std::vector<bool> active(count);
+            for (std::size_t i = 0; i < count; ++i) active[i] = m_Entries[i].m_Enabled && !m_Entries[i].m_Paused;
+            bool changed;
+            do
+            {
+                changed = false;
+                for (std::size_t i = 0; i < count; ++i)
+                {
+                    if (!active[i]) continue;
+                    for (const auto& name : m_Entries[i].m_Module->getDependencies())
+                    {
+                        const auto found = std::find_if(m_Entries.begin(), m_Entries.end(),
+                            [&name](const Entry& e) { return e.m_Name == name; });
+                        if (found == m_Entries.end() || !active[static_cast<std::size_t>(found - m_Entries.begin())])
+                        { active[i] = false; changed = true; break; }
+                    }
+                }
+            } while (changed);
             for (std::size_t index = 0; index < count; ++index)
             {
                 const Entry& entry = m_Entries[index];
-                if (!entry.m_Enabled) { continue; }
+                if (!active[index]) { continue; }
                 for (const std::string& dependencyName : entry.m_Module->getDependencies())
                 {
                     const auto found = std::find_if(m_Entries.begin(), m_Entries.end(),
@@ -426,7 +570,7 @@ namespace KLS::core
             std::size_t enabledCount = 0;
             for (std::size_t index = 0; index < count; ++index)
             {
-                if (!m_Entries[index].m_Enabled) { continue; }
+                if (!active[index]) { continue; }
                 ++enabledCount;
                 if (indegree[index] == 0) { ready.insert({ static_cast<std::uint8_t>(m_Entries[index].m_Module->getStage()), index }); }
             }
@@ -450,6 +594,9 @@ namespace KLS::core
 
         std::vector<Entry> m_Entries;
         std::vector<PendingState> m_PendingStates;
+        std::vector<std::function<void()>> m_PendingMutations;
+        std::vector<PendingOwner> m_PendingOwners;
+        KLS_Diagnostics* m_Diagnostics = nullptr;
         std::vector<std::size_t> m_Order;
         std::string m_OrderError;
         std::uint64_t m_TopologyVersion = 1;

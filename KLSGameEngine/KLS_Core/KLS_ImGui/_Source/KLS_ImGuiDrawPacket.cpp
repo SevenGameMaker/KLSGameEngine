@@ -9,7 +9,7 @@ namespace KLS
 {
 	namespace core
 	{
-		bool KLS_AOE_ImGuiDrawPacket::build(const ImDrawData& drawData,
+		bool KLS_ImGuiDrawPacket::build(const ImDrawData& drawData,
 			std::shared_ptr<const KLS::core::KLS_GraphicsPipelineResource> pipeline, const TextureResolver& resolveTexture,
 			std::uint32_t framebufferWidth, std::uint32_t framebufferHeight, std::string& error)
 		{
@@ -151,7 +151,7 @@ namespace KLS
 			return true;
 		}
 
-		KLS::core::KLS_IndexedGeometryDrawCommand KLS_AOE_ImGuiDrawPacket::getCommand() const noexcept
+		KLS::core::KLS_IndexedGeometryDrawCommand KLS_ImGuiDrawPacket::getCommand() const noexcept
 		{
 			return { m_Pipeline.get(), std::as_bytes(std::span<const Vertex>(m_Vertices)), static_cast<std::uint32_t>(sizeof(Vertex)),
 				m_Indices, m_DrawCalls, std::as_bytes(std::span<const float>(m_Projection)) };

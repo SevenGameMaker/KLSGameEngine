@@ -7,6 +7,7 @@
 #include <KLS_Core/_Include/KLS_Logger.h>
 #include <KLS_Core/_Include/KLS_ShaderInterface.h>
 #include <KLS_Core/KLS_ImGui/_Include/KLS_ImGui.h>
+#include <KLS_Core/KLS_ImGui/_Include/KLS_DiagnosticsGraphImGui.h>
 
 #include <imgui.h>
 
@@ -50,8 +51,8 @@ namespace KLS
 			m_ImGuiCreated = true;
 			ImGuiIO& io = ImGui::GetIO();
 			io.IniFilename = "KLS_ImGui.ini";
-			io.BackendPlatformName = "KLS_AOE_EngineEvents";
-			io.BackendRendererName = "KLS_AOE_FrameGraph";
+			io.BackendPlatformName = "KLS_EngineEvents";
+			io.BackendRendererName = "KLS_FrameGraph";
 			io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 
 			ImGui::StyleColorsDark();
@@ -61,47 +62,62 @@ namespace KLS
 				return false;
 			}
 
-			m_UiShaderSourceHandle = assetmanager->getAsset(KLS::core::KLS_ASSET_TYPE::KLSAT_SHADER, std::filesystem::current_path() / "Assets" / "Shaders" / "AOEImGui" / "AOEImGui.kshader");
-			m_UiShaderSourceId = assetmanager->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_SHADER, std::filesystem::current_path() / "Assets" / "Shaders" / "AOEImGui" / "AOEImGui.kshader");
+			m_UiShaderSourceHandle = assetmanager->getAsset(KLS::core::KLS_ASSET_TYPE::KLSAT_SHADER, std::filesystem::current_path() / "Assets" / "Shaders" / "ImGui" / "ImGui.kshader");
+			m_UiShaderSourceId = assetmanager->getPersistentAssetId(KLS::core::KLS_ASSET_TYPE::KLSAT_SHADER, std::filesystem::current_path() / "Assets" / "Shaders" / "ImGui" / "ImGui.kshader");
 			if (m_UiShaderSourceHandle.m_UUID == 0 || !m_UiShaderSourceId.isValid()) return false;
-
-			m_Renderer = std::make_shared<KLS_AOE_ImGuiRenderer>();
-			std::string error;
-			if (!m_Application->getRenderPipeline().addRenderer(m_Renderer, error))
-			{
-				KLS_ERROR("Failed to register the AOE ImGui renderer: {}", error);
-				return false;
-			}
+            m_DrawPacketSystem = std::make_shared<KLS_ImGuiDrawPacketSystem>();
+            std::string error;
+            if (!m_Application->getSystemManager().addSystem(m_DrawPacketSystem,
+                KLS_RenderPreparationScope::SCENE, error))
+            {
+                KLS_ERROR("Failed to register the ImGui draw packet system: {}", error);
+                return false;
+            }
+            m_Renderer = std::make_shared<KLS_ImGuiRenderer>();
+            if (!m_Application->getSystemManager().addSystem(m_Renderer, error))
+            {
+                KLS_ERROR("Failed to register the ImGui renderer: {}", error);
+                (void)m_Application->getSystemManager().requestRemoveRenderPreparationSystem(
+                    KLS_RenderPreparationScope::SCENE, KLS_ImGuiDrawPacketSystem::k_Name);
+                m_DrawPacketSystem.reset();
+                return false;
+            }
 
 			return true;
 		}
 
-		bool KLS_ImGui::cleanup()
-		{
-			if (m_ImGuiCreated)
-			{
-				ImGui::DestroyContext();
-				m_ImGuiCreated = false;
-			}
-			if (m_Renderer) m_Renderer->setDrawPacket({});
-			m_Renderer.reset();
-			if (m_Application->getDriver() != nullptr)
-			{
-				if (m_FontResources) (void)m_Application->getDriver()->releaseResourceSet(m_FontResources->getAssetId());
-				if (m_Pipeline) (void)m_Application->getDriver()->releaseGraphicsPipeline(m_Pipeline->getAssetId());
-			}
-			m_FontResources.reset();
-			m_Pipeline.reset();
-			m_FontTexture.reset();
-			m_UiShader.reset();
+        bool KLS_ImGui::cleanup()
+        {
+            if (m_ImGuiCreated)
+            {
+                ShutdownDiagnosticsGraphImGui();
+                ImGui::DestroyContext();
+                m_ImGuiCreated = false;
+            }
+            if (m_Application != nullptr)
+            {
+                std::string error;
+                if (m_Renderer) (void)m_Application->getSystemManager().requestRemoveRenderer(KLS_ImGuiRenderer::k_Name);
+                if (m_DrawPacketSystem) (void)m_Application->getSystemManager().requestRemoveRenderPreparationSystem(
+                    KLS_RenderPreparationScope::SCENE, KLS_ImGuiDrawPacketSystem::k_Name);
+                if (m_Application->getDriver() != nullptr)
+                {
+                    if (m_FontResources) (void)m_Application->getDriver()->releaseResourceSet(m_FontResources->getAssetId());
+                    if (m_Pipeline) (void)m_Application->getDriver()->releaseGraphicsPipeline(m_Pipeline->getAssetId());
+                }
+            }
+            m_Renderer.reset();
+            m_DrawPacketSystem.reset();
+            m_FontResources.reset();
+            m_Pipeline.reset();
+            m_FontTexture.reset();
+            m_UiShader.reset();
+            m_ImGuiCreated = false;
+            m_Application = nullptr;
+            return false;
+        }
 
-			m_ImGuiCreated = false;
-			m_Application = nullptr;
-
-			return false;
-		}
-
-		void KLS_ImGui::preFrame(const double& elapsedSeconds)
+        void KLS_ImGui::preFrame(const double& elapsedSeconds)
 		{
 			if (m_ImGuiCreated && m_Renderer)
 			{
@@ -138,7 +154,7 @@ namespace KLS
 			}
 
 			ImGui::Render();
-			KLS_AOE_ImGuiDrawPacket packet;
+			KLS_ImGuiDrawPacket packet;
 
 			if (m_Pipeline && m_FontResources)
 			{
@@ -166,11 +182,11 @@ namespace KLS
 				if (!packet.build(*ImGui::GetDrawData(), m_Pipeline, resolver,
 					static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), error))
 				{
-					KLS_ERROR("Could not build the AOE ImGui draw packet: {}", error);
+					KLS_ERROR("Could not build the ImGui draw packet: {}", error);
 				}
 			}
 
-			m_Renderer->setDrawPacket(std::move(packet));
+			if (m_DrawPacketSystem) m_DrawPacketSystem->setPacket(std::move(packet));
 		}
 
 		void KLS_ImGui::postFrame(const double& elapsedSeconds)
@@ -205,7 +221,7 @@ namespace KLS
 			info.m_TextureData.assign(pixels, pixels + info.m_SlicePitch);
 
 			auto fontAsset = std::make_shared<KLS::core::KLS_Texture_CPU>(assetmanager->allocateUuid());
-			fontAsset->setName("KLS AOE ImGui Font Atlas");
+			fontAsset->setName("KLS ImGui Font Atlas");
 			if (!fontAsset->create(std::move(info))) return false;
 			if (!assetmanager->registerRuntimeAsset(fontAsset).isValid()) return false;
 
@@ -299,7 +315,7 @@ namespace KLS
 			std::string error;
 			if (!KLS::core::KLS_ValidatePipelineInterface(description, interfaces, error))
 			{
-				KLS_ERROR("AOE ImGui shader interface is invalid: {}", error);
+				KLS_ERROR("ImGui shader interface is invalid: {}", error);
 				return;
 			}
 			KLS::core::KLS_Window* window = windowmanager.getWindowById(k_MainWindowId);

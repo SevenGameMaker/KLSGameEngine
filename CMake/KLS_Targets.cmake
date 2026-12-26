@@ -50,9 +50,16 @@ set(KLS_ENGINE_SOURCES
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Editor/_Source/KLS_Editor_Main.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Editor/_Source/KLS_Editor_SceneHierarchy.cpp"
 
+    # Dear ImGui Node Editor implementation.
+    "${KLS_EXT_NODE_EDITOR}/crude_json.cpp"
+    "${KLS_EXT_NODE_EDITOR}/imgui_canvas.cpp"
+    "${KLS_EXT_NODE_EDITOR}/imgui_node_editor.cpp"
+    "${KLS_EXT_NODE_EDITOR}/imgui_node_editor_api.cpp"
+
     # Engine ImGui wrappers.
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_ImGui/_Source/KLS_ImGui.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_ImGui/_Source/KLS_ImGuiDrawPacket.cpp"
+    "${KLS_ENGINE_ROOT}/KLS_Core/KLS_ImGui/_Source/KLS_ImGuiDrawPacketSystem.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_ImGui/_Source/KLS_ImGuiInput.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_ImGui/_Source/KLS_ImGuiRenderer.cpp"
 
@@ -64,12 +71,14 @@ set(KLS_ENGINE_SOURCES
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Map2D/_Source/KLS_Occupancy.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Map2D/_Source/KLS_Perlin.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Map2D/_Source/KLS_Persistence.cpp"
+    "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Map2D/_Source/KLS_PlacementQuery.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Map2D/_Source/KLS_Region.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Map2D/_Source/KLS_RegionManager.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Map2D/_Source/KLS_RNG.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Map2D/_Source/KLS_SpatialIndex.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Map2D/_Source/KLS_StaticSpatialIndex.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Map2D/_Source/KLS_Terrain.cpp"
+    "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Map2D/_Source/KLS_TerrainMeshBuilder.cpp"
 
     # Systems.
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Systems/_Source/KLS_System_CameraControl_FreeMove.cpp"
@@ -91,11 +100,14 @@ set(KLS_ENGINE_SOURCES
     "${KLS_ENGINE_ROOT}/KLS_Core/_Source/KLS_String.cpp"
 
     # Renderer.
+    "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Renderer/_Source/KLS_DebugBoundsPreparationSystem.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Renderer/_Source/KLS_PipelineVariantCache.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Renderer/_Source/KLS_EntityRenderDataSystem.cpp"
+    "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Renderer/_Source/KLS_MeshBoundsResolveSystem.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Renderer/_Source/KLS_MeshAssetResolveSystem.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Renderer/_Source/KLS_MeshVisibilitySystem.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Renderer/_Source/KLS_MeshDrawGroupingSystem.cpp"
+    "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Renderer/_Source/KLS_MeshPipelineSystem.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Renderer/_Source/KLS_MaterialAssetResolveSystem.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Renderer/_Source/KLS_MeshRenderer.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Renderer/_Source/KLS_TerrainSystem.cpp"
@@ -120,8 +132,15 @@ set(KLS_ENGINE_SOURCES
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Platform/KLS_Platform_Win64/_Source/KLS_Window_Win64.cpp"
 
     # ECS.
+    "${KLS_ENGINE_ROOT}/KLS_Core/KLS_ECS/_Source/KLS_ECS_Interaction.cpp"
+    "${KLS_ENGINE_ROOT}/KLS_Core/KLS_ECS/_Source/KLS_ECS_WorldQuery.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_ECS/_Source/KLS_ECS.cpp"
     "${KLS_ENGINE_ROOT}/KLS_Core/KLS_ECS/KLS_ECS_Flecs/_Source/KLS_ECS_Flecs.cpp"
+
+    "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Diagnostics/_Source/KLS_Diagnostics.cpp"
+    "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Diagnostics/_Source/KLS_DiagnosticGraphLayout.cpp"
+    "${KLS_ENGINE_ROOT}/KLS_Core/KLS_Diagnostics/_Source/KLS_DiagnosticsImGui.cpp"
+    "${KLS_ENGINE_ROOT}/KLS_Core/KLS_ImGui/_Source/KLS_DiagnosticsGraphImGui.cpp"
 
     # Remaining core.
     "${KLS_ENGINE_ROOT}/KLS_Core/_Source/KLS_Application.cpp"
@@ -161,6 +180,7 @@ target_link_libraries(KLSGameEngine
 
         External::Nlohmann
         External::ImGui
+        External::ImGuiNodeEditor
         External::Flecs
         External::FlecsLibrary
         External::MeshOptimizerHeaders
@@ -232,6 +252,7 @@ endfunction()
 
 set(KLS_HELLOWORLD_SOURCES
     "${KLS_EXAMPLES_ROOT}/001_HelloWorld/001_HelloWorld.cpp"
+    "${KLS_EXAMPLES_ROOT}/001_HelloWorld/HelloWorldFrameCounterSystem.cpp"
     "${KLS_EXAMPLES_ROOT}/001_HelloWorld/myApp.cpp"
     "${KLS_EXAMPLES_ROOT}/001_HelloWorld/myLevel.cpp"
 )
@@ -246,6 +267,18 @@ set_target_properties(001_HelloWorld PROPERTIES
     OUTPUT_NAME_DEBUG "001_HelloWorld_debug"
     OUTPUT_NAME_RELEASE "001_HelloWorld"
 )
+
+foreach(shader_file IN ITEMS ImGui.hlsl ImGui.kshader)
+    kls_add_asset_copy(001_HelloWorld
+        "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/ImGui/${shader_file}"
+        "Assets/Shaders/ImGui/${shader_file}")
+endforeach()
+
+foreach(shader_file IN ITEMS DebugBounds.hlsl DebugBounds.kshader DebugBounds.kshader.klsmeta)
+    kls_add_asset_copy(001_HelloWorld
+        "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/DebugBounds/${shader_file}"
+        "Assets/Shaders/DebugBounds/${shader_file}")
+endforeach()
 
 kls_add_asset_copy(001_HelloWorld
     "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/Terrain/Terrain.hlsl"
@@ -269,18 +302,37 @@ kls_add_asset_copy(001_HelloWorld
 
 set(KLS_AOE_SOURCES
     "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOEApp.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_SystemsPanel.cpp"
     "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE.cpp"
-    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandSystem.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandDispatchSystem.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandPingSystem.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_UnitUpdateSystem.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_ProductionSystem.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_EntityCleanupSystem.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_ViewportSystem.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandSystem_Attack.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandSystem_AttackMove.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandSystem_Build.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandSystem_Gather.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandSystem_Idle.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandSystem_Move.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandSystem_Patrol.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandSystem_Production.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandSystem_StateMachine.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandSystem_Stop.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandSystem_Sweep.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_CommandSystem_Train.cpp"
     "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_Formation.cpp"
     "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_GameDatabase.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_GameDebugOverlay.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_GameHud.cpp"
     "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_Interaction.cpp"
+    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_PlayerManager.cpp"
     "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_AOE_WorldQuery.cpp"
     "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_PerformanceTest.cpp"
-    "${KLS_EXAMPLES_ROOT}/KLS_AOE/KLS_TerrainMeshBuilder.cpp"
     "${KLS_EXAMPLES_ROOT}/KLS_AOE/Level_Game.cpp"
     "${KLS_EXAMPLES_ROOT}/KLS_AOE/Level_Game_Creation.cpp"
     "${KLS_EXAMPLES_ROOT}/KLS_AOE/Level_Game_Events.cpp"
-    "${KLS_EXAMPLES_ROOT}/KLS_AOE/Level_Game_GUI.cpp"
     "${KLS_EXAMPLES_ROOT}/KLS_AOE/Level_MainMenu.cpp"
     "${KLS_EXAMPLES_ROOT}/KLS_AOE/Level_Test_Foundation.cpp"
     "${KLS_EXAMPLES_ROOT}/KLS_AOE/test1.cpp"
@@ -300,13 +352,13 @@ set_target_properties(KLS_AOE PROPERTIES
 )
 
 kls_add_asset_copy(KLS_AOE
-    "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/AOEImGui/AOEImGui.hlsl"
-    "Assets/Shaders/AOEImGui/AOEImGui.hlsl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/ImGui/ImGui.hlsl"
+    "Assets/Shaders/ImGui/ImGui.hlsl"
 )
 
 kls_add_asset_copy(KLS_AOE
-    "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/AOEImGui/AOEImGui.kshader"
-    "Assets/Shaders/AOEImGui/AOEImGui.kshader"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/ImGui/ImGui.kshader"
+    "Assets/Shaders/ImGui/ImGui.kshader"
 )
 
 # -----------------------------------------------------------------------------

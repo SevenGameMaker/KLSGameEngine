@@ -29,8 +29,24 @@ namespace KLS::core
             : m_Source(std::move(source)), m_GpuMeshAsset(gpuMeshAsset), m_LocalBounds(std::move(bounds)) {}
     };
 
-    // Non-owning reference to a scene packet. The sealed scene store that owns the GPU frame item outlives
-    // every view store, so the pointer stays valid for the whole frame without copying the item.
+    // CPU-only culling input. Bounds are extracted from the mesh snapshot without requesting
+    // or realizing a GPU mesh, allowing per-view visibility to reject work before upload.
+    struct KLS_MeshCullCandidate final
+    {
+        KLS_MeshRenderItem m_Source;
+        KLS_Bounds3 m_LocalBounds;
+        KLS_MeshCullCandidate(KLS_MeshRenderItem source, KLS_Bounds3 bounds)
+            : m_Source(std::move(source)), m_LocalBounds(std::move(bounds)) {}
+    };
+
+    struct KLS_VisibleMeshCullCandidate final
+    {
+        const KLS_MeshCullCandidate* m_Item = nullptr;
+        explicit KLS_VisibleMeshCullCandidate(const KLS_MeshCullCandidate& item) noexcept : m_Item(&item) {}
+    };
+
+    // Non-owning reference to a GPU item in the sealed per-view packet store. The view store outlives
+    // material resolution, grouping, and renderer contribution for this view.
     struct KLS_VisibleMeshFrameItem final
     {
         const KLS_MeshGPUFrameItem* m_Item = nullptr;
@@ -93,6 +109,12 @@ namespace KLS::core
             : KLS_RenderPreparationSystem(nullptr), m_Assets(assets), m_DerivedAssets(derivedAssets), m_TextureDirectory(std::move(textureDirectory)) {}
 
         const char* getName() const noexcept override { return "KLS Mesh Asset Resolve System"; }
+        void describeDataflow(KLS_RenderSystemDataContract& contract) const override
+        {
+            contract.require<KLS_VisibleMeshCullCandidate>();
+            contract.produces<KLS_MeshGPUFrameItem>();
+            contract.produces<KLS_VisibleMeshFrameItem>();
+        }
         bool prepareRender(const KLS_RenderFrameContext&, KLS_RenderData& output, std::string& error) override;
 
     private:

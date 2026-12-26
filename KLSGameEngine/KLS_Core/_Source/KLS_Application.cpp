@@ -18,7 +18,6 @@
 #include <KLS_Core/KLS_Renderer/_Include/KLS_MeshRenderer.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_ClearRenderer.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_MeshVisibilitySystem.h>
-#include <KLS_Core/KLS_Renderer/_Include/myApp_Rendering_Systems.h>
 #include <KLS_Core/KLS_Driver/_Include/KLS_FrameGraph_ClearPass.h>
 
 #include <cmath>
@@ -34,6 +33,13 @@ namespace KLS
 		{ 
 			// log this activity
 			KLS_TRACE("KLS_Application()");
+            m_SystemManager_Entities.bindRenderManagers(&m_RenderPreparationGraph, &m_RenderPipeline);
+            m_FrameTimeMetric = m_Diagnostics.registerMetric("Application", "Frame interval", KLS_DiagnosticUnit::MILLISECONDS);
+            m_SystemManager_Entities.bindDiagnostics(&m_Diagnostics);
+            m_RenderPreparationGraph.bindDiagnostics(&m_Diagnostics);
+            m_RenderPipeline.bindDiagnostics(&m_Diagnostics);
+            m_Diagnostics.addProvider([this](KLS_DiagnosticSnapshot& snapshot)
+            { m_SystemManager_Entities.appendDiagnostics(snapshot); });
 		}
 		
 		KLS_Application::~KLS_Application()
@@ -84,14 +90,15 @@ namespace KLS
 				return KLS_FAILURE;
 			}
 
+			if (m_Diagnostics.isEnabled(KLS_DiagnosticLevel::TIMING))
+                m_Diagnostics.record(m_FrameTimeMetric, elapsedSeconds * 1000.0, m_RenderFrameIndex + 1);
 			std::string systemError;
 
 			// Keep platform event pumping, asset maintenance, level switching/update, and rendering in one shared order.
 			if (!m_WindowManager.pumpMessages()) { requestQuit(); }
 			// Apply queued runtime system and renderer changes between frames, never during iteration or rendering.
 			m_SystemManager_Entities.applyPendingChanges();
-			m_RenderPreparationGraph.applyPendingChanges();
-			m_RenderPipeline.applyPendingChanges();
+
 			if (m_AssetManager != nullptr) { m_AssetManager->update(); }
 			if (m_DerivedAssets != nullptr) { m_DerivedAssets->update(); }
 			if (!m_WindowManager.hasOpenWindows()) { requestQuit(); }
@@ -106,7 +113,7 @@ namespace KLS
 			const bool stepping = m_SimulationPaused && m_PendingSimulationSteps > 0;
 			if (stepping) --m_PendingSimulationSteps;
 			const bool advanceSimulation = !m_SimulationPaused || stepping;
-			const double simulationDeltaSeconds = stepping ? (1.0 / 60.0) : elapsedSeconds;
+			const double simulationDeltaSeconds = stepping ? m_SystemManager_Entities.getFixedStepSeconds() : elapsedSeconds;
 			const KLS_SystemUpdateContext systemContext{ m_RenderFrameIndex + 1, simulationDeltaSeconds };
 
 			if (m_LevelManager != nullptr && advanceSimulation && !m_LevelManager->frame(systemContext, systemError))
@@ -120,7 +127,10 @@ namespace KLS
 				m_LevelManager->applyPendingLevelChange();
 			}
 
-			if (advanceSimulation)
+            // Level load/unload hooks may queue systems; commit before simulation.
+            m_SystemManager_Entities.applyPendingChanges();
+
+            if (advanceSimulation)
 			{
 				preFrame(simulationDeltaSeconds);
 				ImGuiPreFrame(simulationDeltaSeconds);
@@ -136,6 +146,9 @@ namespace KLS
 					KLS_ERROR("Paused system update failed: {}", systemError);
 					requestQuit();
 				}
+				// UI remains interactive while simulation is paused so it can resume or step.
+				ImGuiPreFrame(0.0);
+				ImGuiFrame(0.0);
 				frame(0.0);
 			}
 			return m_Mode != KLS_MODE::KLSM_QUIT;
@@ -143,8 +156,3 @@ namespace KLS
 
 	} // end core
 } // end KLS
-
-
-
-
-

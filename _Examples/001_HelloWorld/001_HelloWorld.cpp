@@ -19,7 +19,7 @@ int main(int argc, char** argv)
 	bool frameGraphValidationMode = false;
 	bool multiViewValidationMode = false;
 	bool splitViewValidationMode = false;
-	bool performanceProfileMode = true;
+	bool performanceProfileMode = false;
 	bool performanceProfileExplicitlyRequested = false;
 	bool performanceEntityChurn = false;
 	bool disableFrustumCulling = false;
@@ -187,7 +187,7 @@ int main(int argc, char** argv)
 		const bool started = created && app->postCreate();
 		if (started) { app->run(); }
 		const bool completed = started &&
-			(lifecycleRepeatCount == 1 || app->completedFrameGraphValidation());
+			(!(frameGraphValidationMode || multiViewValidationMode || splitViewValidationMode) || app->completedFrameGraphValidation());
 		app->cleanup();
 		app.reset();
 		if (!completed)

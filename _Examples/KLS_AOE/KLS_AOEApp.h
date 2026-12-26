@@ -1,6 +1,7 @@
 #pragma once
 
 #include <KLS_Core/_Include/KLS_Application.h>
+#include "KLS_AOE_SystemsPanel.h"
 
 namespace KLS::aoe
 {
@@ -14,11 +15,14 @@ namespace KLS::aoe
 		bool postCreate() override;
 		bool cleanup() override;
 		void frame(const double& elapsedSeconds) override;
-		virtual void ImGuiPreFrame(const double& elapsedtime);
+		void ImGuiPreFrame(const double& elapsedtime) override;
 
 	protected:
 		// the main application window ID for the application
 		static constexpr KLS::core::KLS_WindowId k_MainWindowId = 1;
+
+	private:
+		KLS_AOE_SystemsPanel m_SystemsPanel;
 
 	protected:
 		virtual bool onKeyDown(const KLS::core::KLS_Event& e) override;

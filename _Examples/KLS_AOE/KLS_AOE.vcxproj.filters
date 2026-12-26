@@ -30,6 +30,9 @@
     <ClCompile Include="KLS_AOE_Interaction.cpp">
       <Filter>Source Files\_KLS_AOE_Source</Filter>
     </ClCompile>
+    <ClCompile Include="KLS_AOE_SystemsPanel.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
     <ClCompile Include="KLS_AOE.cpp">
       <Filter>Source Files\App and Levels</Filter>
     </ClCompile>
@@ -126,8 +129,29 @@
     <ClCompile Include="KLS_AOE_CommandSystem_Sweep.cpp">
       <Filter>Source Files\_KLS_AOE_Source</Filter>
     </ClCompile>
+    <ClCompile Include="KLS_AOE_UnitUpdateSystem.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_ProductionSystem.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_EntityCleanupSystem.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_ViewportSystem.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandPingSystem.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
+    <ClCompile Include="KLS_AOE_CommandDispatchSystem.cpp">
+      <Filter>Source Files\_KLS_AOE_Source</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="KLS_AOE_SystemsPanel.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
     <ClInclude Include="KLS_AOE_CommandSystem.h">
       <Filter>Header Files\_KLS_AOE_Includes</Filter>
     </ClInclude>
@@ -183,6 +207,15 @@
       <Filter>Header Files\_KLS_AOE_Includes</Filter>
     </ClInclude>
     <ClInclude Include="KLS_AOE_PlayerManager.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_SimulationSystems.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_CommandPingSystem.h">
+      <Filter>Header Files\_KLS_AOE_Includes</Filter>
+    </ClInclude>
+    <ClInclude Include="KLS_AOE_CommandDispatchSystem.h">
       <Filter>Header Files\_KLS_AOE_Includes</Filter>
     </ClInclude>
   </ItemGroup>

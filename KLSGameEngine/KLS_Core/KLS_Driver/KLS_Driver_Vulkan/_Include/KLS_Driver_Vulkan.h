@@ -41,7 +41,7 @@ namespace core
 		bool isDeviceReady() override;
 		bool cleanup() override;
 		bool clearWindow(KLS_Window& window, const KLS_ClearColor& color) override;
-		bool executeFrameGraph(KLS_Window& window, const KLS_FrameGraph& graph) override;
+		bool executeFrameGraph(KLS_Window& window, const KLS_FrameGraph& graph, std::uint64_t frameIndex = 0) override;
 		bool drawTexturedQuad(KLS_Window& window, const KLS_Texture_GPU& texture, const KLS_ClearColor& color) override;
 		bool drawTexturedQuads(KLS_Window& window, std::span<const KLS_TexturedQuad> quads, const KLS_ClearColor& color) override;
 		bool createBuffer(const KLS_BufferCreateInfo& createInfo, KLS_DriverBuffer& buffer) override;
@@ -116,6 +116,7 @@ namespace core
 				VkFence m_InFlightFence = VK_NULL_HANDLE;
 				VkQueryPool m_GpuTimestampQueryPool = VK_NULL_HANDLE;
 				bool m_GpuTimestampPending = false;
+                std::uint64_t m_GpuFrameIndex = 0;
 				std::vector<InstanceChunk> m_InstanceChunks;
 				std::size_t m_InstanceChunkIndex = 0;
 				VkDeviceSize m_InstanceCursor = 0;
@@ -229,7 +230,7 @@ namespace core
 		friend class KLS_Mesh_Vulkan_GPU;
 
 
-		bool renderWindow(KLS_Window& window, const KLS_ClearColor& color, std::span<const KLS_TexturedQuad> quads, const KLS_FrameGraph* graph = nullptr);
+		bool renderWindow(KLS_Window& window, const KLS_ClearColor& color, std::span<const KLS_TexturedQuad> quads, const KLS_FrameGraph* graph = nullptr, std::uint64_t frameIndex = 0);
 		bool ensureQuadResources();
 		bool createQuadPipeline(SwapchainResources& resources);
 		bool createMeshPipeline(SwapchainResources& resources, VkFormat depthFormat);

@@ -1,5 +1,0 @@
-version=1
-language=hlsl
-include_dir=.
-stage=vertex|AOEImGui.hlsl|VSMain
-stage=fragment|AOEImGui.hlsl|PSMain

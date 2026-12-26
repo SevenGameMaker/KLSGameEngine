@@ -5,6 +5,10 @@
 #include <KLS_Core/_Include/KLS_LevelManager.h>
 #include <KLS_Core/_Include/KLS_Project.h>
 #include <KLS_Core/_Include/KLS_SystemManager.h>
+#include <KLS_Core/KLS_Diagnostics/_Include/KLS_DiagnosticGraphLayout.h>
+#include <KLS_Core/KLS_ImGui/_Include/KLS_DiagnosticsGraphImGui.h>
+#include <imgui.h>
+#include <imgui_node_editor.h>
 #include <KLS_Core/KLS_ECS/_Include/KLS_ECSComponents.h>
 #include <KLS_Core/KLS_AssetManager/_Include/KLS_AssetManager.h>
 #include <KLS_Core/KLS_AssetManager/_Include/KLS_AssetBuilder.h>
@@ -16,6 +20,7 @@
 #include <KLS_Core/KLS_AssetManager/_Include/KLS_Texture_CPU.h>
 #include <KLS_Core/KLS_AssetManager/_Include/KLS_Shader_CPU.h>
 #include <KLS_Core/KLS_Driver/_Include/KLS_FrameGraph.h>
+#include <KLS_Core/KLS_Renderer/_Include/KLS_MeshVisibilitySystem.h>
 
 #include <Windows.h>
 #include <algorithm>
@@ -116,6 +121,149 @@ namespace
         output.write(text.data(), static_cast<std::streamsize>(text.size()));
         output.flush();
         return output.good();
+    }
+
+    bool validateGraphLayout(const std::filesystem::path& root)
+    {
+        const auto path = root / "graph.json";
+        KLS_DiagnosticGraphLayout layout;
+        if (!layout.load(path) || !layout.save(R"({"nodes":{"node:123":{"location":{"x":1,"y":2}}}})"))
+            return fail("graph layout initial save");
+        if (!layout.save(R"({"nodes":{"node:456":{"location":{"x":3,"y":4}}}})"))
+            return fail("graph layout merge");
+        KLS_DiagnosticGraphLayout restored;
+        if (!restored.load(path) || !restored.hasNode(123) || !restored.hasNode(456))
+            return fail("graph layout restores absent nodes");
+        if (!restored.save(R"({"nodes":{"node:123":{"location":{"x":12,"y":13}}}})"))
+            return fail("graph layout update");
+        KLS_DiagnosticGraphLayout updated;
+        if (!updated.load(path) || !updated.hasNode(456) || updated.data().find("\"x\":12") == std::string::npos)
+            return fail("graph layout preserves updated positions");
+        const auto before = updated.data();
+        if (updated.save("invalid") || updated.data() != before)
+            return fail("graph layout rejects invalid update");
+        const auto invalidPath = root / "invalid-graph.json";
+        if (!writeTextFile(invalidPath, "invalid")) return fail("graph layout fixture");
+        KLS_DiagnosticGraphLayout invalid;
+        std::string contents;
+        if (invalid.load(invalidPath) || invalid.save(R"({"nodes":{}})") ||
+            !readTextFile(invalidPath, contents) || contents != "invalid")
+            return fail("graph layout preserves invalid files");
+        KLS_DiagnosticGraphLayout unavailable;
+        if (!unavailable.load(root / "missing-directory" / "graph.json") ||
+            unavailable.save(R"({"nodes":{}})") || unavailable.error().empty())
+            return fail("graph layout write failure");
+        return true;
+    }
+
+    bool validateGraphEditorRestore(const std::filesystem::path& root)
+    {
+        const auto path = root / "editor-graph.json";
+        KLS_DiagnosticSnapshot snapshot;
+        KLS_DiagnosticSystem first, second;
+        first.m_Id = 987654;
+        first.m_Name = "Restored node";
+        first.m_Phase = "Update";
+        first.m_State = "Ready";
+        second.m_Id = 987655;
+        second.m_Name = "New node";
+        second.m_Phase = "Update";
+        second.m_State = "Ready";
+        snapshot.m_Systems = { first, second };
+        const auto firstId = std::to_string(static_cast<std::uintptr_t>(KLS_DiagnosticId("node/" + std::to_string(first.m_Id))));
+        const auto secondId = std::to_string(static_cast<std::uintptr_t>(KLS_DiagnosticId("node/" + std::to_string(second.m_Id))));
+        const auto seed = "{\"nodes\":{\"node:" + firstId + "\":{\"location\":{\"x\":125,\"y\":240}}}}";
+        if (!writeTextFile(path, seed)) return fail("graph editor fixture");
+        const auto pathString = path.string();
+        if (!SetDiagnosticsGraphLayoutFile(pathString.c_str())) return fail("graph editor layout path");
+
+        // Exercise the node editor's own settings loader, then read back its live node position.
+        KLS_DiagnosticGraphLayout editorLayout;
+        if (!editorLayout.load(path)) return fail("graph editor layout read");
+        struct EditorSettingsBridge { KLS_DiagnosticGraphLayout* layout; } bridge{ &editorLayout };
+        const auto loadSettings = [](char* destination, void* user) -> std::size_t
+        {
+            const auto& data = static_cast<EditorSettingsBridge*>(user)->layout->data();
+            if (destination && !data.empty()) std::copy(data.begin(), data.end(), destination);
+            return data.size();
+        };
+        const auto saveSettings = [](const char* data, std::size_t size, ax::NodeEditor::SaveReasonFlags, void* user) -> bool
+        {
+            return static_cast<EditorSettingsBridge*>(user)->layout->save(std::string_view(data, size));
+        };
+
+        IMGUI_CHECKVERSION();
+        auto* context = ImGui::CreateContext();
+        auto& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(1280, 800);
+        io.DeltaTime = 1.0f / 60.0f;
+        unsigned char* pixels = nullptr;
+        int width = 0, height = 0;
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+        ax::NodeEditor::Config editorConfig;
+        editorConfig.SettingsFile = nullptr;
+        editorConfig.LoadSettings = loadSettings;
+        editorConfig.SaveSettings = saveSettings;
+        editorConfig.UserPointer = &bridge;
+        auto* editor = ax::NodeEditor::CreateEditor(&editorConfig);
+        const auto nodeId = ax::NodeEditor::NodeId{ static_cast<std::uintptr_t>(
+            KLS_DiagnosticId("node/" + std::to_string(first.m_Id))) };
+        ImVec2 restoredPosition(-1, -1);
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowSize(ImVec2(1100, 700), ImGuiCond_Always);
+            ImGui::Begin("Editor restore check");
+            ax::NodeEditor::SetCurrentEditor(editor);
+            ax::NodeEditor::Begin("Restore check");
+            ax::NodeEditor::BeginNode(nodeId);
+            ImGui::TextUnformatted("Restored node");
+            ax::NodeEditor::EndNode();
+            restoredPosition = ax::NodeEditor::GetNodePosition(nodeId);
+            ax::NodeEditor::End();
+            ax::NodeEditor::SetCurrentEditor(nullptr);
+            ImGui::End();
+            ImGui::Render();
+        }
+        ax::NodeEditor::DestroyEditor(editor);
+        ImGui::NewFrame();
+        ImGui::Render();
+        if (restoredPosition.x != 125.0f || restoredPosition.y != 240.0f)
+        {
+            ImGui::DestroyContext(context);
+            SetDiagnosticsGraphLayoutFile("KLS_PipelineGraph.json");
+            return fail("node editor restores saved position");
+        }
+        const auto draw = [&]()
+        {
+            for (int frame = 0; frame < 4; ++frame)
+            {
+                ImGui::NewFrame();
+                ImGui::SetNextWindowSize(ImVec2(1100, 700), ImGuiCond_Always);
+                ImGui::Begin("Graph validation");
+                DrawDiagnosticsGraphImGui(snapshot, nullptr);
+                ImGui::End();
+                ImGui::Render();
+            }
+            ShutdownDiagnosticsGraphImGui();
+        };
+        draw();
+        // Recreate the editor to exercise a second load from disk.
+        draw();
+        ImGui::DestroyContext(context);
+        SetDiagnosticsGraphLayoutFile("KLS_PipelineGraph.json");
+        KLS_DiagnosticGraphLayout result;
+        if (!result.load(path) || !result.hasNode(static_cast<std::uintptr_t>(KLS_DiagnosticId("node/" + std::to_string(first.m_Id)))) ||
+            !result.hasNode(static_cast<std::uintptr_t>(KLS_DiagnosticId("node/" + std::to_string(second.m_Id)))))
+            return fail("graph editor saves submitted nodes");
+        const auto marker = result.data().find("\"node:" + firstId + "\":");
+        if (marker == std::string::npos) return fail("graph editor restored node missing");
+        const auto location = result.data().substr(marker, 120);
+        if (location.find("\"x\":125") == std::string::npos || location.find("\"y\":240") == std::string::npos ||
+            result.data().find("\"node:" + secondId + "\":") == std::string::npos)
+            return fail("graph editor restores saved position");
+        return true;
     }
 
     bool validateProjectPersistence(const std::filesystem::path& root)
@@ -494,6 +642,645 @@ namespace
         }
     };
 
+    class CountingSystem final : public KLS_System
+    {
+    public:
+        CountingSystem(const char* name, int& calls) : KLS_System(nullptr), m_Name(name), m_Calls(calls) {}
+        const char* getName() const noexcept override { return m_Name; }
+        bool update(const KLS_SystemUpdateContext&, std::string&) override { ++m_Calls; return true; }
+    private:
+        const char* m_Name;
+        int& m_Calls;
+    };
+
+    struct ValidationRenderPacket final { int m_Value = 0; };
+
+    class ValidationPacketProducer final : public KLS_RenderPreparationSystem
+    {
+    public:
+        explicit ValidationPacketProducer(std::string name = "Validation Packet Producer", bool append = false)
+            : KLS_RenderPreparationSystem(nullptr), m_Name(std::move(name)), m_Append(append) {}
+        const char* getName() const noexcept override { return m_Name.c_str(); }
+        void describeDataflow(KLS_RenderSystemDataContract& contract) const override
+        {
+            if (m_Append) contract.appends<ValidationRenderPacket>();
+            else contract.produces<ValidationRenderPacket>();
+        }
+        bool prepareRender(const KLS_RenderFrameContext&, KLS_RenderData& output, std::string&) override
+        { output.emplace<ValidationRenderPacket>(ValidationRenderPacket{ 73 }); return true; }
+    private:
+        std::string m_Name;
+        bool m_Append;
+    };
+
+    class ValidationFallback final : public KLS_RenderPreparationSystem
+    {
+    public:
+        ValidationFallback() : KLS_RenderPreparationSystem(nullptr) {}
+        const char* getName() const noexcept override { return "Validation Fallback"; }
+        void describeDataflow(KLS_RenderSystemDataContract& contract) const override
+        { contract.fallbackProduces<ValidationRenderPacket>(); }
+        bool prepareRender(const KLS_RenderFrameContext&, KLS_RenderData& output, std::string&) override
+        { ++m_Calls; output.emplace<ValidationRenderPacket>(ValidationRenderPacket{ 19 }); return true; }
+        int m_Calls = 0;
+    };
+
+    class ValidationPacketConsumer final : public KLS_RenderPreparationSystem
+    {
+    public:
+        ValidationPacketConsumer() : KLS_RenderPreparationSystem(nullptr) {}
+        const char* getName() const noexcept override { return "Validation Packet Consumer"; }
+        void describeDataflow(KLS_RenderSystemDataContract& contract) const override { contract.require<ValidationRenderPacket>(); }
+        bool prepareRender(const KLS_RenderFrameContext&, KLS_RenderData& input, std::string&) override
+        {
+            const auto packets = input.get<ValidationRenderPacket>();
+            m_InputCount = packets.size();
+            m_Value = packets.empty() ? 0 : packets.front().m_Value;
+            return true;
+        }
+        std::size_t m_InputCount = 0;
+        int m_Value = 0;
+    };
+
+    class ValidationOptionalPacketSystem final : public KLS_RenderPreparationSystem
+    {
+    public:
+        ValidationOptionalPacketSystem() : KLS_RenderPreparationSystem(nullptr) {}
+        const char* getName() const noexcept override { return "Validation Optional Packet"; }
+        void describeDataflow(KLS_RenderSystemDataContract& contract) const override { contract.optional<ValidationRenderPacket>(); }
+        bool prepareRender(const KLS_RenderFrameContext&, KLS_RenderData& input, std::string&) override
+        { m_InputCount = input.get<ValidationRenderPacket>().size(); return true; }
+        std::size_t m_InputCount = 0;
+    };
+
+    class ValidationUpdateProducer final : public KLS_System
+    {
+    public:
+        ValidationUpdateProducer() : KLS_System(nullptr) {}
+        const char* getName() const noexcept override { return "Update Producer"; }
+        void describeDataflow(KLS_RenderSystemDataContract& c) const override { c.produces<ValidationRenderPacket>(); }
+        bool update(const KLS_SystemUpdateContext& frame, std::string&) override
+        { frame.m_Data->emplace<ValidationRenderPacket>(ValidationRenderPacket{ 42 }); return true; }
+    };
+
+    class ValidationUpdateConsumer final : public KLS_System
+    {
+    public:
+        ValidationUpdateConsumer() : KLS_System(nullptr) {}
+        const char* getName() const noexcept override { return "Update Consumer"; }
+        void describeDataflow(KLS_RenderSystemDataContract& c) const override { c.require<ValidationRenderPacket>(); }
+        bool update(const KLS_SystemUpdateContext& frame, std::string&) override
+        {
+            const auto packets = frame.m_Data->get<ValidationRenderPacket>();
+            if (packets.size() != 1 || packets.front().m_Value != 42) return false;
+            ++m_Calls;
+            return true;
+        }
+        int m_Calls = 0;
+    };
+
+    class ValidationFixedSystem final : public KLS_System
+    {
+    public:
+        ValidationFixedSystem(const char* name, std::vector<std::string>& calls) : KLS_System(nullptr), m_Name(name), m_Calls(calls) {}
+        const char* getName() const noexcept override { return m_Name; }
+        bool update(const KLS_SystemUpdateContext& context, std::string& error) override
+        {
+            if (context.m_DeltaSeconds != 0.05) { error = "Unexpected fixed delta"; return false; }
+            m_Calls.emplace_back(m_Name);
+            return true;
+        }
+    private:
+        const char* m_Name;
+        std::vector<std::string>& m_Calls;
+    };
+
+    bool validateDiagnostics()
+    {
+        KLS_Diagnostics diagnostics;
+        const auto metric = diagnostics.registerMetric("Validation", "Duration", KLS_DiagnosticUnit::MILLISECONDS, KLS_DiagnosticDomain::CPU);
+        if (!metric || metric != diagnostics.registerMetric("Validation", "Duration", KLS_DiagnosticUnit::MILLISECONDS, KLS_DiagnosticDomain::CPU))
+            return fail("diagnostic metric identity");
+        diagnostics.record(metric, 1);
+        if (diagnostics.snapshot().m_Metrics.front().m_Count != 0) return fail("basic mode skips timing");
+        diagnostics.setLevel(KLS_DiagnosticLevel::TIMING);
+        for (int i = 1; i <= 100; ++i) diagnostics.record(metric, i, 42);
+        const auto provider = diagnostics.addProvider([](KLS_DiagnosticSnapshot& snapshot)
+        { KLS_DiagnosticSystem system; system.m_Name = "Probe"; snapshot.m_Systems.push_back(system); });
+        diagnostics.event(KLS_DiagnosticSeverity::Info, "Validation", "Event", 42);
+        auto snapshot = diagnostics.snapshot();
+        if (snapshot.m_Metrics.size() != 1 || snapshot.m_Metrics[0].m_Count != 100 ||
+            snapshot.m_Metrics[0].m_P95 != 95 || snapshot.m_Metrics[0].m_Frame != 42 ||
+            snapshot.m_Systems.size() != 1 || snapshot.m_Events.size() != 1) return fail("diagnostic snapshot");
+        diagnostics.removeProvider(provider);
+        diagnostics.resetMetrics("Validation");
+        if (diagnostics.snapshot().m_Metrics[0].m_Count != 0 || !diagnostics.snapshot().m_Systems.empty())
+            return fail("diagnostic reset and provider removal");
+        KLS_SystemManager systems;
+        systems.bindDiagnostics(&diagnostics);
+        const auto systemProvider = diagnostics.addProvider([&systems](KLS_DiagnosticSnapshot& result)
+        { systems.appendDiagnostics(result); });
+        int calls = 0;
+        std::string error;
+        if (!systems.addSystem(std::make_shared<CountingSystem>("Diagnostic probe", calls), error) ||
+            !systems.update({ 43, 0.01 }, error)) return false;
+        snapshot = diagnostics.snapshot();
+        if (calls != 1 || snapshot.m_Systems.size() != 1 || snapshot.m_Systems[0].m_Executions != 1 ||
+            !snapshot.m_Systems[0].m_TimingMetric) return fail("system diagnostic integration");
+        if (!systems.requestSystemEnabled("Diagnostic probe", false, error)) return false;
+        systems.applyPendingChanges();
+        if (!systems.update({ 44, 0.01 }, error)) return false;
+        snapshot = diagnostics.snapshot();
+        if (snapshot.m_Systems[0].m_State != "Off" || snapshot.m_Systems[0].m_Skips != 1)
+            return fail("system diagnostic skip");
+        diagnostics.removeProvider(systemProvider);
+        KLS_SystemManager graphSystems;
+        if (!graphSystems.addSystem(std::make_shared<ValidationUpdateConsumer>(), error) ||
+            !graphSystems.addSystem(std::make_shared<ValidationUpdateProducer>(), error)) return false;
+        KLS_DiagnosticSnapshot graph;
+        graphSystems.appendDiagnostics(graph);
+        if (graph.m_Links.size() != 1 || !graph.m_Links[0].m_Active ||
+            graph.m_Systems[graph.m_Links[0].m_FromSystem].m_Name != "Update Producer" ||
+            graph.m_Systems[graph.m_Links[0].m_ToSystem].m_Name != "Update Consumer")
+            return fail("diagnostic graph links");
+        graphSystems.bindDiagnostics(&diagnostics);
+        diagnostics.setLevel(KLS_DiagnosticLevel::DETAILED);
+        if (!graphSystems.update({ 45, 0.01 }, error) || !graphSystems.update({ 45, 0.01 }, error)) return false;
+        KLS_DiagnosticSnapshot observed;
+        graphSystems.appendDiagnostics(observed);
+        if (observed.m_Links.size() != 1 || !observed.m_Links[0].m_Id ||
+            observed.m_Links[0].m_Id != graph.m_Links[0].m_Id || !observed.m_Links[0].m_HasSample ||
+            observed.m_Links[0].m_Frame != 45 || observed.m_Links[0].m_Count != 2)
+            return fail("diagnostic packet trace");
+        const auto& consumer = observed.m_Systems[observed.m_Links[0].m_ToSystem];
+        if (!consumer.m_Id || consumer.m_LastExecution.m_Calls != 2 ||
+            consumer.m_LastExecution.m_Inputs.size() != 1 || consumer.m_LastExecution.m_Inputs[0].m_Count != 2)
+            return fail("diagnostic consumer trace");
+        if (!graphSystems.requestSystemEnabled("Update Producer", false, error)) return false;
+        graphSystems.applyPendingChanges();
+        if (!graphSystems.update({ 46, 0.01 }, error)) return false;
+        KLS_DiagnosticSnapshot skipped;
+        graphSystems.appendDiagnostics(skipped);
+        if (skipped.m_Systems[skipped.m_Links[0].m_ToSystem].m_LastExecution.m_Status !=
+            KLS_DiagnosticExecutionStatus::MissingInput)
+            return fail("diagnostic missing input trace");
+        diagnostics.setLevel(KLS_DiagnosticLevel::OFF);
+        diagnostics.record(metric, 5);
+        if (!diagnostics.snapshot().m_Metrics.empty()) return fail("diagnostics off");
+        return true;
+    }
+
+    bool validateFixedSystems()
+    {
+        KLS_SystemManager manager;
+        std::vector<std::string> calls;
+        std::string error;
+        auto first = std::make_shared<ValidationFixedSystem>("First", calls);
+        auto second = std::make_shared<ValidationFixedSystem>("Second", calls);
+        if (!manager.setFixedStepSeconds(0.05) || manager.setFixedStepSeconds(0.0)) return fail("fixed step configuration");
+        if (!manager.addSystem(second, KLS_SystemPhase::FIXED_UPDATE, error, { "First" }) ||
+            !manager.addSystem(first, KLS_SystemPhase::FIXED_UPDATE, error)) return false;
+        if (manager.getSystemCount(KLS_SystemPhase::FIXED_UPDATE) != 2 ||
+            manager.getSystemCount(KLS_SystemPhase::UPDATE) != 0) return fail("fixed system counts");
+        if (!manager.update({ 1, 0.12 }, error) ||
+            calls != std::vector<std::string>{ "First", "Second", "First", "Second" }) return fail("fixed step ordering");
+        if (!manager.requestSystemEnabled(KLS_SystemPhase::FIXED_UPDATE, "First", false, error)) return false;
+        manager.applyPendingChanges();
+        calls.clear();
+        if (!manager.update({ 2, 0.031 }, error) || calls != std::vector<std::string>{ "Second" })
+            return fail("fixed step remainder and toggle");
+        return true;
+    }
+
+    bool validateSimulationPackets()
+    {
+        KLS_SystemManager manager;
+        std::string error;
+        auto producer = std::make_shared<ValidationUpdateProducer>();
+        auto consumer = std::make_shared<ValidationUpdateConsumer>();
+        if (!manager.addSystem(consumer, error) || !manager.addSystem(producer, error) ||
+            !manager.update({}, error) || consumer->m_Calls != 1) return fail("simulation packets order independently of registration");
+        if (!manager.requestSystemEnabled(producer->getName(), false, error)) return false;
+        manager.applyPendingChanges();
+        if (!manager.update({}, error) || consumer->m_Calls != 1) return fail("disabled producer suspends consumer");
+        if (!manager.requestRemoveSystem(KLS_SystemPhase::UPDATE, producer->getName())) return false;
+        manager.applyPendingChanges();
+        if (!manager.update({}, error) || consumer->m_Calls != 1) return fail("removed producer suspends consumer");
+        if (!manager.requestAddSystem(producer, KLS_SystemPhase::UPDATE)) return false;
+        manager.applyPendingChanges();
+        if (!manager.update({}, error) || consumer->m_Calls != 2) return fail("readded producer restores consumer");
+        return true;
+    }
+
+    bool validateSystemOwnerReplacement()
+    {
+        KLS_SystemManager systems;
+        std::string error;
+        int firstCalls = 0, secondCalls = 0, dependentCalls = 0;
+        auto first = std::make_shared<CountingSystem>("Owner First", firstCalls);
+        auto second = std::make_shared<CountingSystem>("Owner Second", secondCalls);
+        if (!systems.requestReplaceSystemOwner("Validation Level", { { first, KLS_SystemPhase::UPDATE, {} } }) || systems.getSystemCount() != 0)
+            { return fail("owner replacement remains queued until a frame boundary"); }
+        systems.applyPendingChanges();
+        if (!systems.update({}, error) || firstCalls != 1) { return fail("owner replacement activates the validated system set"); }
+        if (!systems.requestReplaceSystemOwner("Validation Level", { { second, KLS_SystemPhase::UPDATE, {} } }))
+            { return fail("queue replacement of an active owner set"); }
+        systems.applyPendingChanges();
+        if (!systems.update({}, error) || firstCalls != 1 || secondCalls != 1)
+            { return fail("owner replacement removes the previous set and runs the replacement"); }
+        if (!systems.requestReplaceSystemOwner("Validation Level", { { nullptr, KLS_SystemPhase::UPDATE, {} } }))
+            { return fail("queue invalid owner replacement"); }
+        systems.applyPendingChanges();
+        if (!systems.update({}, error) || secondCalls != 2 || systems.getSystemCount() != 1)
+            { return fail("invalid owner replacement preserves the active set"); }
+        if (!systems.addSystem(std::make_shared<CountingSystem>("Owner Dependent", dependentCalls),
+            KLS_SystemPhase::UPDATE, error, { "Owner Second" }))
+            { return fail("register surviving system dependent on active owner"); }
+        if (!systems.requestReplaceSystemOwner("Validation Level", {})) { return fail("queue owner removal"); }
+        systems.applyPendingChanges();
+        if (!systems.update({}, error) || secondCalls != 2 || dependentCalls != 1 || systems.getSystemCount() != 1)
+            { return fail("owner removal permits surviving ordering-only systems"); }
+        int newCalls = 0;
+        auto sameName = std::make_shared<CountingSystem>("Owner Second", newCalls);
+        if (!systems.requestReplaceSystemOwner("Validation Level", { { sameName, KLS_SystemPhase::UPDATE, {} } }))
+            { return fail("queue replacement with a surviving dependent"); }
+        systems.applyPendingChanges();
+        if (!systems.update({}, error) || newCalls != 1 || dependentCalls != 2)
+            { return fail("replacement is ordered before a surviving dependent"); }
+        auto cycleFirst = std::make_shared<CountingSystem>("Cycle First", newCalls);
+        auto cycleSecond = std::make_shared<CountingSystem>("Cycle Second", newCalls);
+        if (!systems.requestReplaceSystemOwner("Validation Level", {
+            { cycleFirst, KLS_SystemPhase::UPDATE, { "Cycle Second" } },
+            { cycleSecond, KLS_SystemPhase::UPDATE, { "Cycle First" } } }))
+            { return fail("queue cyclic simulation set"); }
+        systems.applyPendingChanges();
+        if (!systems.update({}, error) || newCalls != 2 || dependentCalls != 3)
+            { return fail("cyclic simulation replacement preserves active systems"); }
+        return true;
+    }
+
+    bool validateRenderPreparationContracts()
+    {
+        std::string error;
+        KLS_RenderPreparationGraph missing;
+        if (!missing.addNode(std::make_shared<ValidationPacketConsumer>(), KLS_RenderPreparationScope::SCENE, error) || !missing.validate(error))
+            { return fail("render graph accepts a dormant required consumer"); }
+        KLS_RenderPreparationGraph optional;
+        auto optionalSystem = std::make_shared<ValidationOptionalPacketSystem>();
+        KLS_RenderData optionalData;
+        if (!optional.addNode(optionalSystem, KLS_RenderPreparationScope::SCENE, error) || !optional.validate(error) ||
+            !optional.prepareScene({}, optionalData, error) || optionalSystem->m_InputCount != 0)
+            { return fail("render graph accepts an absent optional packet"); }
+
+        KLS_RenderPreparationGraph graph;
+        auto producer = std::make_shared<ValidationPacketProducer>();
+        auto consumer = std::make_shared<ValidationPacketConsumer>();
+        if (!graph.addNode(producer, KLS_RenderPreparationScope::SCENE, error) ||
+            !graph.addNode(consumer, KLS_RenderPreparationScope::VIEW, error) || !graph.validate(error))
+            { return fail("render graph validates scene-to-view packet flow"); }
+        KLS_RenderData scene, view;
+        if (!graph.prepareScene({}, scene, error) || scene.count<ValidationRenderPacket>() != 1)
+            { return fail("scene producer publishes its declared packet"); }
+        scene.seal();
+        if (!view.setParent(&scene) || !graph.prepareView({}, view, error) || consumer->m_InputCount != 1 || consumer->m_Value != 73)
+            { return fail("view consumer reads the sealed scene packet"); }
+        if (!graph.requestNodeEnabled(KLS_RenderPreparationScope::SCENE, producer->getName(), false, error))
+            { return fail("queue disabling scene producer"); }
+        graph.applyPendingChanges();
+        scene.clear(); view.clear();
+        if (!graph.prepareScene({}, scene, error) || !scene.hasChannel<ValidationRenderPacket>() || scene.count<ValidationRenderPacket>() != 0)
+            { return fail("disabled producer publishes an empty fresh channel"); }
+        scene.seal();
+        if (!view.setParent(&scene) || !graph.prepareView({}, view, error) || consumer->m_InputCount != 1 || consumer->m_Value != 73 || scene.isAvailable<ValidationRenderPacket>())
+            { return fail("required consumer is skipped after producer is disabled"); }
+        return true;
+    }
+
+    bool validateFallbackLifecycle()
+    {
+        using Scope = KLS_RenderPreparationScope;
+        std::string error;
+        KLS_RenderPreparationGraph graph;
+        auto primary = std::make_shared<ValidationPacketProducer>();
+        auto fallback = std::make_shared<ValidationFallback>();
+        auto consumer = std::make_shared<ValidationPacketConsumer>();
+        if (!graph.addNode(fallback, Scope::SCENE, error) ||
+            !graph.addNode(consumer, Scope::VIEW, error) ||
+            !graph.addNode(primary, Scope::SCENE, error) || !graph.validate(error))
+            return fail("fallback graph validates independent registration order");
+        KLS_RenderData scene, view;
+        if (!graph.prepareScene({}, scene, error) || fallback->m_Calls != 0 ||
+            !scene.isAvailable<ValidationRenderPacket>()) return fail("primary wins over fallback");
+        if (!graph.requestNodeEnabled(Scope::SCENE, primary->getName(), false, error)) return false;
+        graph.applyPendingChanges();
+        scene.clear(); view.clear();
+        if (!graph.prepareScene({}, scene, error) || fallback->m_Calls != 1) return fail("fallback runs when primary disabled");
+        scene.seal();
+        if (!view.setParent(&scene) || !graph.prepareView({}, view, error) || consumer->m_Value != 19)
+            return fail("consumer receives fallback packet");
+        if (!graph.requestNodeEnabled(Scope::SCENE, primary->getName(), true, error)) return false;
+        graph.applyPendingChanges(); scene.clear();
+        if (!graph.prepareScene({}, scene, error) || fallback->m_Calls != 1 ||
+            scene.get<ValidationRenderPacket>().front().m_Value != 73) return fail("primary resumes without stale data");
+        return true;
+    }
+
+    bool validateRenderGraphOrdering()
+    {
+        using Scope = KLS_RenderPreparationScope;
+        std::string error;
+        KLS_RenderPreparationGraph duplicate;
+        if (!duplicate.addNode(std::make_shared<ValidationPacketProducer>("First"), Scope::SCENE, error) ||
+            !duplicate.addNode(std::make_shared<ValidationPacketProducer>("Second"), Scope::SCENE, error) ||
+            duplicate.validate(error))
+            { return fail("render graph rejects duplicate single producers"); }
+
+        KLS_RenderPreparationGraph append;
+        if (!append.addNode(std::make_shared<ValidationPacketProducer>("First", true), Scope::SCENE, error) ||
+            !append.addNode(std::make_shared<ValidationPacketProducer>("Second", true), Scope::SCENE, error) ||
+            !append.addNode(std::make_shared<ValidationPacketConsumer>(), Scope::SCENE, error) ||
+            !append.validate(error))
+            { return fail("render graph accepts explicit append producers"); }
+        KLS_RenderData data;
+        if (!append.prepareScene({}, data, error) || data.count<ValidationRenderPacket>() != 2)
+            { return fail("append producers contribute to the same channel"); }
+
+        KLS_RenderPreparationGraph cycle;
+        if (!cycle.addNode(std::make_shared<ValidationOptionalPacketSystem>(), Scope::SCENE, error, { "Cycle Peer" }) ||
+            !cycle.addNode(std::make_shared<ValidationPacketProducer>("Cycle Peer"), Scope::SCENE, error, { "Validation Optional Packet" }) ||
+            cycle.validate(error))
+            { return fail("render graph rejects dependency cycles"); }
+
+        KLS_RenderPreparationGraph invalidScope;
+        if (!invalidScope.addNode(std::make_shared<ValidationPacketProducer>(), Scope::VIEW, error) ||
+            !invalidScope.addNode(std::make_shared<ValidationPacketConsumer>(), Scope::SCENE, error) ||
+            invalidScope.validate(error))
+            { return fail("scene preparation cannot consume view-only packets"); }
+        return true;
+    }
+
+    bool validateMeshVisibilityBounds()
+    {
+        KLS_RenderData scene;
+        KLS_Bounds3 bounds;
+        bounds.m_Min = { 99.5f, -0.5f, -0.5f };
+        bounds.m_Max = { 100.5f, 0.5f, 0.5f };
+        bounds.m_IsValid = true;
+        KLSC_Transform nearTransform;
+        nearTransform.m_Translation = { -100.0f, 0.0f, 0.0f };
+        KLSC_Transform farTransform;
+        scene.emplace<KLS_MeshCullCandidate>(KLS_MeshRenderItem{ {}, {}, {}, {}, nearTransform, 0, 0 }, bounds);
+        scene.emplace<KLS_MeshCullCandidate>(KLS_MeshRenderItem{ {}, {}, {}, {}, farTransform, 0, 0 }, bounds);
+        scene.emplace<KLS_MeshCullCandidate>(KLS_MeshRenderItem{ {}, {}, {}, {}, farTransform, 0, 0 }, KLS_Bounds3{});
+        scene.seal();
+
+        KLS_MeshVisibilitySystem visibility(nullptr, KLS_MeshVisibilityMode::DISTANCE, 10.0f);
+        KLS_RenderFrameContext frame;
+        frame.m_View.m_ViewId = 1;
+        KLS_RenderData view;
+        std::string error;
+        if (!view.setParent(&scene) || !visibility.prepareRender(frame, view, error))
+            { return fail("distance visibility preparation"); }
+        auto visible = view.get<KLS_VisibleMeshCullCandidate>();
+        const auto candidates = scene.get<KLS_MeshCullCandidate>();
+        if (visible.size() != 2 || visible[0].m_Item != &candidates[0] || visible[1].m_Item != &candidates[2])
+            { return fail("distance culling uses transformed bounds center and retains unknown bounds"); }
+
+        if (!visibility.requestMode(KLS_MeshVisibilityMode::NONE, 10.0f))
+            { return fail("queue no-culling mode"); }
+        visibility.commitPendingConfiguration();
+        view.clear();
+        frame.m_View.m_ViewId = 2;
+        if (!view.setParent(&scene) || !visibility.prepareRender(frame, view, error) ||
+            view.count<KLS_VisibleMeshCullCandidate>() != 3)
+            { return fail("second view receives all candidates with culling disabled"); }
+
+        if (!visibility.requestMode(KLS_MeshVisibilityMode::FRUSTUM, 10.0f))
+            { return fail("queue frustum mode"); }
+        visibility.commitPendingConfiguration();
+        view.clear();
+        frame.m_View.m_ViewMatrix[12] = -100.0f;
+        if (!view.setParent(&scene) || !visibility.prepareRender(frame, view, error))
+            { return fail("prepare translated frustum"); }
+        visible = view.get<KLS_VisibleMeshCullCandidate>();
+        if (visible.size() != 2 || visible[0].m_Item != &candidates[1] || visible[1].m_Item != &candidates[2])
+            { return fail("frustum culling follows the view and retains unknown bounds"); }
+
+        view.clear();
+        frame.m_View.m_ViewMatrix = {};
+        if (!view.setParent(&scene) || !visibility.prepareRender(frame, view, error) ||
+            view.count<KLS_VisibleMeshCullCandidate>() != 3)
+            { return fail("invalid frustum conservatively retains all candidates"); }
+        return true;
+    }
+
+    bool validateVisibilityRuntimeChanges()
+    {
+        KLS_MeshVisibilitySystem visibility(nullptr, KLS_MeshVisibilityMode::NONE, 1.0f);
+        KLS_Bounds3 bounds;
+        bounds.m_Min = { -0.1f, -0.1f, -0.1f };
+        bounds.m_Max = { 0.1f, 0.1f, 0.1f };
+        bounds.m_IsValid = true;
+        std::string error;
+        const KLS_MeshVisibilityMode modes[] = {
+            KLS_MeshVisibilityMode::NONE, KLS_MeshVisibilityMode::DISTANCE,
+            KLS_MeshVisibilityMode::FRUSTUM, KLS_MeshVisibilityMode::DISTANCE_AND_FRUSTUM
+        };
+        for (unsigned frameIndex = 0; frameIndex < 16; ++frameIndex)
+        {
+            KLS_RenderData scene;
+            KLSC_Transform nearTransform;
+            nearTransform.m_Translation = { 0.0f, 0.0f, 0.5f };
+            KLSC_Transform farTransform;
+            farTransform.m_Translation = { 5.0f, 0.0f, 0.5f };
+            if (frameIndex % 2) std::swap(nearTransform, farTransform);
+            scene.emplace<KLS_MeshCullCandidate>(KLS_MeshRenderItem{ {}, {}, {}, {}, nearTransform, 0, 0 }, bounds);
+            if (frameIndex % 4 != 3)
+                scene.emplace<KLS_MeshCullCandidate>(KLS_MeshRenderItem{ {}, {}, {}, {}, farTransform, 0, 0 }, bounds);
+            scene.seal();
+            if (!visibility.requestMode(modes[frameIndex % 4], 1.0f)) return fail("queue visibility mode");
+            visibility.commitPendingConfiguration();
+            const auto candidates = scene.get<KLS_MeshCullCandidate>();
+            for (unsigned viewIndex = 0; viewIndex < 2; ++viewIndex)
+            {
+                KLS_RenderFrameContext frame;
+                frame.m_FrameIndex = frameIndex;
+                frame.m_View.m_ViewId = viewIndex + 1;
+                frame.m_View.m_CameraPosition[0] = viewIndex ? 5.0f : 0.0f;
+                frame.m_View.m_ViewMatrix[12] = viewIndex ? -5.0f : 0.0f;
+                KLS_RenderData view;
+                if (!view.setParent(&scene) || !visibility.prepareRender(frame, view, error))
+                    return fail("prepare independent visibility views");
+                const auto visible = view.get<KLS_VisibleMeshCullCandidate>();
+                std::size_t expected = 0;
+                for (const auto& candidate : candidates)
+                {
+                    const bool shouldRender = frameIndex % 4 == 0 ||
+                        candidate.m_Source.m_Transform.m_Translation[0] == frame.m_View.m_CameraPosition[0];
+                    if (shouldRender)
+                    {
+                        if (expected >= visible.size() || visible[expected].m_Item != &candidate)
+                            return fail("visibility mode follows moved candidates and camera");
+                        ++expected;
+                    }
+                }
+                if (expected != visible.size()) return fail("visibility contains no stale candidates");
+            }
+        }
+        return true;
+    }
+
+    class ValidationRenderer final : public KLS_RendererModule
+    {
+    public:
+        explicit ValidationRenderer(std::string name, std::vector<std::string> dependencies = {})
+            : m_Name(std::move(name)), m_Dependencies(std::move(dependencies)) {}
+        const char* getName() const noexcept override { return m_Name.c_str(); }
+        std::vector<std::string> getDependencies() const override { return m_Dependencies; }
+        bool addPasses(const KLS_RenderFrameContext&, const KLS_RenderData&, KLS_FrameGraph&, std::string&) override { return true; }
+    private:
+        std::string m_Name;
+        std::vector<std::string> m_Dependencies;
+    };
+
+    bool validateCrossExecutorOwnerSet()
+    {
+        KLS_SystemManager manager;
+        KLS_RenderPreparationGraph preparation;
+        KLS_RenderPipeline pipeline;
+        manager.bindRenderManagers(&preparation, &pipeline);
+        std::string error;
+        int originalCalls = 0, replacementCalls = 0;
+        auto original = std::make_shared<CountingSystem>("Original", originalCalls);
+        auto replacement = std::make_shared<CountingSystem>("Replacement", replacementCalls);
+        auto producer = std::make_shared<ValidationPacketProducer>();
+        auto renderer = std::make_shared<ValidationRenderer>("Original Renderer");
+        if (!manager.requestReplaceOwnerSet("Level", { { original, KLS_SystemPhase::UPDATE, {} } },
+            { { producer, KLS_RenderPreparationScope::SCENE, {} } }, { renderer }))
+            { return fail("queue coordinated owner set"); }
+        manager.applyPendingChanges();
+        if (!manager.update({}, error) || originalCalls != 1 || preparation.nodeCount(KLS_RenderPreparationScope::SCENE) != 1 ||
+            pipeline.rendererCount() != 1)
+            { return fail("coordinated owner set activates all executors"); }
+
+        auto invalid = std::make_shared<ValidationRenderer>("Invalid", std::vector<std::string>{ "Invalid" });
+        if (!manager.requestReplaceOwnerSet("Level", { { replacement, KLS_SystemPhase::UPDATE, {} } }, {}, { invalid }))
+            { return fail("queue invalid coordinated replacement"); }
+        manager.applyPendingChanges();
+        if (!manager.update({}, error) || originalCalls != 2 || replacementCalls != 0 ||
+            preparation.findSystem<ValidationPacketProducer>(KLS_RenderPreparationScope::SCENE, producer->getName()) != producer.get() ||
+            pipeline.getExecutionOrder() != std::vector<std::string>{ "Original Renderer" })
+            { return fail("failed coordinated replacement preserves every executor"); }
+
+        if (!manager.requestReplaceOwnerSet("Level", { { replacement, KLS_SystemPhase::UPDATE, {} } }, {}, {}))
+            { return fail("queue coordinated replacement"); }
+        manager.applyPendingChanges();
+        if (!manager.update({}, error) || originalCalls != 2 || replacementCalls != 1 ||
+            preparation.nodeCount(KLS_RenderPreparationScope::SCENE) != 0 || pipeline.rendererCount() != 0)
+            { return fail("successful coordinated replacement removes old owned resources"); }
+        return true;
+    }
+
+    bool validateRendererOwnerReplacement()
+    {
+        KLS_SystemManager manager;
+        KLS_RenderPipeline pipeline;
+        manager.bindRenderManagers(nullptr, &pipeline);
+        std::string error;
+        auto base = std::make_shared<ValidationRenderer>("Base");
+        auto dependent = std::make_shared<ValidationRenderer>("Dependent", std::vector<std::string>{ "Base" });
+        // Dependencies may appear later in the candidate set.
+        if (!manager.requestReplaceRendererOwner("Level", { dependent, base }) || pipeline.rendererCount() != 0)
+            { return fail("renderer owner replacement waits for the boundary"); }
+        manager.applyPendingChanges();
+        if (!pipeline.validate(error) || pipeline.getExecutionOrder() != std::vector<std::string>{ "Base", "Dependent" })
+            { return fail("renderer owner replacement validates and orders dependencies"); }
+        auto cycleA = std::make_shared<ValidationRenderer>("Base", std::vector<std::string>{ "Dependent" });
+        if (!manager.requestReplaceRendererOwner("Level", { cycleA, dependent })) { return fail("queue cyclic renderer set"); }
+        manager.applyPendingChanges();
+        if (!pipeline.validate(error) || pipeline.getExecutionOrder() != std::vector<std::string>{ "Base", "Dependent" })
+            { return fail("invalid renderer replacement preserves the active pipeline"); }
+        auto replacement = std::make_shared<ValidationRenderer>("Base");
+        if (!manager.requestReplaceRendererOwner("Level", { replacement })) { return fail("queue valid renderer replacement"); }
+        manager.applyPendingChanges();
+        if (pipeline.rendererCount() != 1 || pipeline.getExecutionOrder() != std::vector<std::string>{ "Base" })
+            { return fail("valid renderer replacement commits"); }
+        return true;
+    }
+
+    bool validatePreparationOwnerReplacement()
+    {
+        KLS_SystemManager manager;
+        KLS_RenderPreparationGraph graph;
+        manager.bindRenderManagers(&graph, nullptr);
+        std::string error;
+        auto producer = std::make_shared<ValidationPacketProducer>();
+        auto consumer = std::make_shared<ValidationPacketConsumer>();
+        if (!manager.requestReplaceRenderPreparationOwner("Level", { { producer, KLS_RenderPreparationScope::SCENE, {} } }) ||
+            graph.nodeCount(KLS_RenderPreparationScope::SCENE) != 0)
+            { return fail("render owner replacement waits for the boundary"); }
+        manager.applyPendingChanges();
+        if (!graph.addNode(consumer, KLS_RenderPreparationScope::VIEW, error) || !graph.validate(error))
+            { return fail("register dependent view consumer"); }
+
+        if (!manager.requestReplaceRenderPreparationOwner("Level", {}))
+            { return fail("queue render owner removal"); }
+        manager.applyPendingChanges();
+        if (graph.nodeCount(KLS_RenderPreparationScope::SCENE) != 0 || !graph.validate(error))
+            { return fail("render owner removal leaves a dormant consumer"); }
+
+        auto replacement = std::make_shared<ValidationPacketProducer>();
+        if (!manager.requestReplaceRenderPreparationOwner("Level", { { replacement, KLS_RenderPreparationScope::SCENE, {} } }))
+            { return fail("queue render owner replacement"); }
+        manager.applyPendingChanges();
+        if (graph.findSystem<ValidationPacketProducer>(KLS_RenderPreparationScope::SCENE, producer->getName()) != replacement.get())
+            { return fail("valid render owner replacement commits"); }
+        return true;
+    }
+
+    bool validateSystemLifecycleRequests()
+    {
+        KLS_SystemManager systems;
+        std::string error;
+        int calls = 0;
+        auto system = std::make_shared<CountingSystem>("Lifecycle Probe", calls);
+        if (!systems.requestAddSystem(system, KLS_SystemPhase::UPDATE) || systems.getSystemCount() != 0)
+            { return fail("queued add waits for the frame boundary"); }
+        systems.applyPendingChanges();
+        const KLS_SystemHandle handle = systems.getSystemHandle(system->getName());
+        if (!handle || !systems.update({}, error) || calls != 1) { return fail("registered system receives a stable handle"); }
+        KLS_SystemManager otherManager;
+        int otherCalls = 0;
+        KLS_SystemHandle otherHandle;
+        if (!otherManager.addSystem(std::make_shared<CountingSystem>("Other Manager Probe", otherCalls),
+            KLS_SystemPhase::UPDATE, otherHandle, error) || !otherHandle || handle == otherHandle ||
+            otherManager.isSystemEnabled(handle) || otherManager.requestSystemPaused(handle, true, error))
+            { return fail("system handles are unique to their manager"); }
+        if (!systems.requestSystemPaused(handle, true, error) || systems.isSystemPaused(handle))
+            { return fail("pause request takes effect at the frame boundary"); }
+        systems.applyPendingChanges();
+        if (!systems.isSystemPaused(handle) || !systems.update({}, error) || calls != 1)
+            { return fail("paused system remains registered and is skipped"); }
+        if (!systems.requestSystemPaused(handle, false, error)) { return fail("queue system resume"); }
+        systems.applyPendingChanges();
+        if (systems.isSystemPaused(handle) || !systems.update({}, error) || calls != 2)
+            { return fail("resumed system executes again"); }
+        if (!systems.requestSystemEnabled(handle, false, error) || systems.isSystemEnabled(handle))
+            { return fail("disable request exposes queued effective state"); }
+        systems.applyPendingChanges();
+        if (!systems.update({}, error) || calls != 2 || systems.isSystemEnabled(handle))
+            { return fail("disabled system remains registered and is skipped"); }
+        if (!systems.requestSystemEnabled(handle, true, error)) { return fail("queue system enable"); }
+        systems.applyPendingChanges();
+        if (!systems.update({}, error) || calls != 3) { return fail("enabled system executes again"); }
+        if (!systems.requestRemoveSystem(handle) || systems.getSystemCount() != 1)
+            { return fail("queued remove waits for the frame boundary"); }
+        systems.applyPendingChanges();
+        if (systems.getSystemCount() != 0 || !systems.update({}, error) || calls != 3 || systems.isSystemEnabled(handle) ||
+            systems.requestRemoveSystem(handle) || systems.requestSystemPaused(handle, true, error))
+            { return fail("removed system handle is stale and no longer scheduled"); }
+        return true;
+    }
     class TickProbeApplication final : public KLS_Application
     {
     public:
@@ -807,9 +1594,14 @@ int main()
     std::error_code persistenceError;
     std::filesystem::create_directories(persistenceFixtures.m_Path, persistenceError);
     if (persistenceError) { return fail("persistence fixture directory creation") ? 0 : 1; }
-    if (!validateProjectPersistence(persistenceFixtures.m_Path / "project") ||
+    if (!validateGraphLayout(persistenceFixtures.m_Path) || !validateGraphEditorRestore(persistenceFixtures.m_Path) ||
+        !validateProjectPersistence(persistenceFixtures.m_Path / "project") ||
         !validateLevelPersistence(persistenceFixtures.m_Path / "level")) { return 1; }
     if (!validateLevelManagerOwnership()) { return 1; }
+    if (!validateSystemOwnerReplacement() || !validateDiagnostics() || !validateFixedSystems() || !validateSimulationPackets() || !validateRenderPreparationContracts() || !validateFallbackLifecycle() ||
+        !validateSystemLifecycleRequests() || !validateMeshVisibilityBounds() ||
+        !validatePreparationOwnerReplacement() || !validateRenderGraphOrdering() || !validateRendererOwnerReplacement() ||
+        !validateCrossExecutorOwnerSet() || !validateVisibilityRuntimeChanges()) { return 1; }
 
     KLS_EngineCreationParameters params;
     params.m_ThreadCount = 2;

@@ -2,6 +2,7 @@
 
 #include <KLS_Core/KLS_ImGui/_Include/KLS_ImGuiInput.h>
 #include <KLS_Core/KLS_ImGui/_Include/KLS_ImGuiRenderer.h>
+#include <KLS_Core/KLS_ImGui/_Include/KLS_ImGuiDrawPacketSystem.h>
 #include <KLS_Core/_Include/KLS_Application.h>
 #include <KLS_Core/KLS_AssetManager/_Include/KLS_Shader_GPU.h>
 #include <KLS_Core/KLS_AssetManager/_Include/KLS_Texture_GPU.h>
@@ -23,8 +24,9 @@ namespace KLS
 			KLS::core::KLS_Application* m_Application = nullptr;
 
 			static constexpr std::uintptr_t k_FontTextureToken = 1;
-			KLS_AOE_ImGuiInput m_Input;
-			std::shared_ptr<KLS_AOE_ImGuiRenderer> m_Renderer;
+			KLS_ImGuiInput m_Input;
+			std::shared_ptr<KLS_ImGuiRenderer> m_Renderer;
+            std::shared_ptr<KLS_ImGuiDrawPacketSystem> m_DrawPacketSystem;
 			std::shared_ptr<KLS::core::KLS_GraphicsPipelineResource> m_Pipeline;
 			std::shared_ptr<KLS::core::KLS_ResourceSetResource> m_FontResources;
 			std::shared_ptr<const KLS::core::KLS_Texture_GPU> m_FontTexture;

@@ -26,6 +26,7 @@ enum class MyAppWindowId : KLS::core::KLS_WindowId
 class myApp : public KLS::core::KLS_Application
 {
 private:
+    std::shared_ptr<class HelloWorldFrameCounterSystem> m_FrameCounter;
     bool m_FrameGraphValidationMode = false;
     bool m_MultiViewValidationMode = false;
     bool m_SplitViewValidationMode = false;
@@ -47,6 +48,7 @@ public:
     virtual ~myApp();
     virtual void initialize();
     virtual bool create(KLS::core::KLS_EngineCreationParameters& params);
+    bool registerSystems(KLS::core::KLS_SystemRegistrar& registrar, std::string& error) override;
     virtual bool postCreate();
     virtual bool cleanup();
     virtual void frame(const double& elapsedtime);
@@ -62,6 +64,7 @@ public:
     void enablePerformanceProfileMode(std::uint32_t meshGridSize, bool overviewView, bool entityChurn) noexcept
     {
         m_PerformanceProfileMode = true;
+        setVerbose(true);
         m_PerformanceProfileMeshGrid = meshGridSize;
         m_PerformanceProfileOverviewView = overviewView;
         m_PerformanceEntityChurn = entityChurn;

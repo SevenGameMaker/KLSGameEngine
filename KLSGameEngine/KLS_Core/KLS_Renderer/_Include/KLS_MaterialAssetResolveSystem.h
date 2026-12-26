@@ -24,6 +24,11 @@ namespace KLS::core
     public:
         explicit KLS_MaterialAssetResolveSystem(KLS_AssetManager& assets) noexcept : KLS_RenderPreparationSystem(nullptr),m_Assets(assets) {}
         const char* getName() const noexcept override { return "KLS Material Asset Resolve System"; }
+        void describeDataflow(KLS_RenderSystemDataContract& contract) const override
+        {
+            contract.require<KLS_VisibleMeshFrameItem>();
+            contract.produces<KLS_MeshMaterialFrameItem>();
+        }
         bool prepareRender(const KLS_RenderFrameContext& frame, KLS_RenderData& output, std::string& error) override;
 
     private:

@@ -65,6 +65,7 @@ namespace KLS
                     // Unload the previous active level.
                     if (m_ActiveLevel != nullptr)
                     {
+                        m_ActiveLevel->deactivateSystems();
                         m_ActiveLevel->unload();
                     }
 
@@ -74,6 +75,12 @@ namespace KLS
 
                     // Load the new active level.
                     m_ActiveLevel->load();
+                    std::string systemError;
+                    if (!m_ActiveLevel->activateSystems(systemError))
+                    {
+                        KLS_ERROR("Level system registration failed: {}", systemError);
+                        m_Application->requestQuit();
+                    }
                     m_Application->onActiveLevelChanged();
                 }
 
@@ -117,7 +124,8 @@ namespace KLS
                 // Unload the previous active level.
                 if (m_ActiveLevel != nullptr)
                 {
-                    m_ActiveLevel->unload();
+                    m_ActiveLevel->deactivateSystems();
+                        m_ActiveLevel->unload();
                 }
 
                 // Update active level.
@@ -127,6 +135,12 @@ namespace KLS
 
                 // Load the new active level.
                 m_ActiveLevel->load();
+                    std::string systemError;
+                    if (!m_ActiveLevel->activateSystems(systemError))
+                    {
+                        KLS_ERROR("Level system registration failed: {}", systemError);
+                        m_Application->requestQuit();
+                    }
                 m_Application->onActiveLevelChanged();
             }
             return KLS_SUCCESS;
@@ -175,6 +189,7 @@ namespace KLS
                 // If this is the active level, unload it first.
                 if (level == m_ActiveLevel)
                 {
+                    level->deactivateSystems();
                     level->unload();
 
                     m_ActiveLevel = nullptr;
@@ -207,7 +222,8 @@ namespace KLS
             // Unload the active level first.
             if (m_ActiveLevel != nullptr)
             {
-                m_ActiveLevel->unload();
+                m_ActiveLevel->deactivateSystems();
+                        m_ActiveLevel->unload();
             }
 
             m_ActiveLevel = nullptr;

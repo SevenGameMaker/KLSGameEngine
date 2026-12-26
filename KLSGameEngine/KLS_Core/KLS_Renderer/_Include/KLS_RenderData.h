@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <memory>
 #include <span>
@@ -8,11 +9,60 @@
 #include <typeindex>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace KLS::core
 {
+    class KLS_RenderData;
+
+    enum class KLS_RenderPacketMerge : std::uint8_t
+    {
+        SINGLE_PRODUCER,
+        APPEND
+    };
+
+    struct KLS_RenderPacketInput final
+    {
+        std::type_index m_Type{ typeid(void) };
+        bool m_Required = true;
+
+        template<typename T>
+        static KLS_RenderPacketInput Required() { return { std::type_index(typeid(T)), true }; }
+        template<typename T>
+        static KLS_RenderPacketInput Optional() { return { std::type_index(typeid(T)), false }; }
+    };
+
+    struct KLS_RenderPacketOutput final
+    {
+        std::type_index m_Type{ typeid(void) };
+        KLS_RenderPacketMerge m_Merge = KLS_RenderPacketMerge::SINGLE_PRODUCER;
+        void (*m_Declare)(KLS_RenderData&) = nullptr;
+        bool m_Fallback = false;
+
+        template<typename T>
+        static KLS_RenderPacketOutput Single();
+        template<typename T>
+        static KLS_RenderPacketOutput Append();
+        template<typename T>
+        static KLS_RenderPacketOutput Fallback();
+    };
+
+    // Declared packet access lets the scheduler validate data dependencies before a frame runs.
+    // APPEND channels intentionally permit multiple producers; SINGLE_PRODUCER channels do not.
+    struct KLS_RenderSystemDataContract final
+    {
+        std::vector<KLS_RenderPacketInput> m_Inputs;
+        std::vector<KLS_RenderPacketOutput> m_Outputs;
+
+        template<typename T> void require() { m_Inputs.push_back(KLS_RenderPacketInput::Required<T>()); }
+        template<typename T> void optional() { m_Inputs.push_back(KLS_RenderPacketInput::Optional<T>()); }
+        template<typename T> void produces() { m_Outputs.push_back(KLS_RenderPacketOutput::Single<T>()); }
+        template<typename T> void fallbackProduces() { m_Outputs.push_back(KLS_RenderPacketOutput::Fallback<T>()); }
+        template<typename T> void appends() { m_Outputs.push_back(KLS_RenderPacketOutput::Append<T>()); }
+    };
+
     // Typed render packets with an optional immutable parent store. Scene preparation
     // writes the parent once per engine frame; view preparation reads it and writes
     // view-local channels. The parent must outlive its children. Resource-backed packets should
@@ -58,9 +108,17 @@ namespace KLS::core
             using Value = std::remove_cv_t<T>;
             static_assert(std::is_move_constructible_v<Value>, "Render packets must be movable so producer-local stores can merge");
             ensureWritable<Value>();
+            m_Available.insert(std::type_index(typeid(Value)));
             auto& channel = getOrCreate<Value>();
             channel.m_Values.emplace_back(std::forward<Args>(args)...);
             return channel.m_Values.back();
+        }
+
+        template<typename T>
+        void declareChannel()
+        {
+            ensureWritable<T>();
+            (void)getOrCreate<T>();
         }
 
         template<typename T>
@@ -88,6 +146,29 @@ namespace KLS::core
             if (found != m_Channels.end()) { return found->second->size(); }
             return m_Parent != nullptr ? m_Parent->count<T>() : 0;
         }
+
+        template<typename T>
+        bool hasChannel() const noexcept
+        {
+            return hasChannelType(std::type_index(typeid(T)));
+        }
+
+        std::size_t countType(std::type_index type) const noexcept
+        {
+            const auto found = m_Channels.find(type);
+            if (found != m_Channels.end()) return found->second->size();
+            return m_Parent ? m_Parent->countType(type) : 0;
+        }
+
+        bool hasChannelType(std::type_index type) const noexcept { return hasChannel(type); }
+        bool isAvailable(std::type_index type) const noexcept
+        {
+            return m_Available.contains(type) || (m_Parent && m_Parent->isAvailable(type));
+        }
+        void markAvailable(std::type_index type) { m_Available.insert(type); }
+        template<typename T> bool isAvailable() const noexcept { return isAvailable(std::type_index(typeid(T))); }
+        // Publish a valid empty result explicitly when no items were submitted.
+        template<typename T> void publishEmpty() { declareChannel<T>(); markAvailable(std::type_index(typeid(T))); }
 
         // A parent must already be sealed. Channels cannot shadow parent channels, so
         // every packet type has one unambiguous owner within a frame/view.
@@ -139,6 +220,8 @@ namespace KLS::core
                     found->second->append(std::move(*sourceChannel));
                 }
             }
+            m_Available.insert(source.m_Available.begin(), source.m_Available.end());
+            source.m_Available.clear();
             source.m_Channels.clear();
             source.m_Parent = nullptr;
         }
@@ -147,6 +230,7 @@ namespace KLS::core
         void clear() noexcept
         {
             for (auto& [type, channel] : m_Channels) { channel->clear(); }
+            m_Available.clear();
             m_Parent = nullptr;
             m_IsSealed = false;
         }
@@ -183,8 +267,31 @@ namespace KLS::core
             return result;
         }
 
+        std::unordered_set<std::type_index> m_Available;
         std::unordered_map<std::type_index, std::unique_ptr<ChannelBase>> m_Channels;
         const KLS_RenderData* m_Parent = nullptr;
         bool m_IsSealed = false;
     };
+
+    template<typename T>
+    KLS_RenderPacketOutput KLS_RenderPacketOutput::Single()
+    {
+        return { std::type_index(typeid(T)), KLS_RenderPacketMerge::SINGLE_PRODUCER,
+            [](KLS_RenderData& data) { data.declareChannel<T>(); } };
+    }
+
+    template<typename T>
+    KLS_RenderPacketOutput KLS_RenderPacketOutput::Fallback()
+    {
+        auto output = Single<T>();
+        output.m_Fallback = true;
+        return output;
+    }
+
+    template<typename T>
+    KLS_RenderPacketOutput KLS_RenderPacketOutput::Append()
+    {
+        return { std::type_index(typeid(T)), KLS_RenderPacketMerge::APPEND,
+            [](KLS_RenderData& data) { data.declareChannel<T>(); } };
+    }
 }

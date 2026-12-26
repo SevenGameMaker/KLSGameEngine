@@ -3,7 +3,6 @@
 #include <KLS_Core/_Include/KLS_Level.h>
 #include <KLS_Core/_Include/KLS_WindowCreationParameters.h>
 #include <KLS_Core/_Include/KLS_AssetId.h>
-#include <KLS_Core/KLS_Map2D/_Include/KLS_Map2D.h>
 
 #include <array>
 #include <cstddef>
@@ -42,7 +41,6 @@ namespace KLS
         class myLevel : public KLS_Level
         {
         private:
-            KLS_Map2D* m_Map = nullptr;
             KLS_AssetId m_RuntimeScriptAssetId{};
             std::uint32_t m_MeshGridSize = 2;
             bool m_EnableRuntimeScriptExample = true;
@@ -72,7 +70,6 @@ namespace KLS
 			virtual bool frame(const KLS_SystemUpdateContext& context, std::string& error);
             virtual void ImGuiPreFrame(const double& elapsedtime);
 
-			KLS_Map2D* getMap() { return m_Map; }
             void configurePerformanceProfile(std::uint32_t meshGridSize, bool overviewView, bool entityChurn) noexcept
             {
                 m_MeshGridSize = meshGridSize;

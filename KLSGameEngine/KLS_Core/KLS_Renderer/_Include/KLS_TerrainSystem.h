@@ -63,6 +63,11 @@ namespace KLS::core
         explicit KLS_TerrainInstanceSystem(KLS_Application* application) noexcept
             : KLS_RenderPreparationSystem(application) {}
         const char* getName() const noexcept override { return "KLS Terrain Instance System"; }
+        void describeDataflow(KLS_RenderSystemDataContract& contract) const override
+        {
+            contract.produces<KLS_TerrainSceneData>();
+            contract.produces<KLS_TerrainPatchSet>();
+        }
         bool prepareRender(const KLS_RenderFrameContext&, KLS_RenderData&, std::string&) override;
     };
 
@@ -71,6 +76,11 @@ namespace KLS::core
     public:
         KLS_TerrainVisibilityLodSystem() noexcept : KLS_RenderPreparationSystem(nullptr) {}
         const char* getName() const noexcept override { return "KLS Terrain Visibility and LOD"; }
+        void describeDataflow(KLS_RenderSystemDataContract& contract) const override
+        {
+            contract.require<KLS_TerrainPatchSet>();
+            contract.produces<KLS_TerrainViewPacket>();
+        }
         bool prepareRender(const KLS_RenderFrameContext&, KLS_RenderData&, std::string&) override;
 
     private:

@@ -1,4 +1,5 @@
 #include <KLS_Core/_Include/KLS_Level.h>
+#include <KLS_Core/_Include/KLS_Application.h>
 #include <KLS_Core/_Include/KLS_Logger.h>
 #include <KLS_Core/KLS_ECS/_Include/KLS_ECSComponents.h>
 
@@ -13,6 +14,28 @@ namespace KLS::core
     KLS_Level::~KLS_Level()
     {
         cleanup();
+    }
+
+    bool KLS_Level::activateSystems(std::string& error)
+    {
+        if (!m_Application) { error = "Level has no application"; return false; }
+        KLS_SystemRegistrar registrar;
+        if (!registerSystems(registrar, error)) return false;
+        if (registrar.empty()) return true;
+        if (!std::move(registrar).install(m_Application->getSystemManager(),
+            "KLS.Level." + std::to_string(m_Id), error)) return false;
+        m_SystemsRegistered = true;
+        return true;
+    }
+
+    void KLS_Level::deactivateSystems() noexcept
+    {
+        if (!m_SystemsRegistered || !m_Application) return;
+        std::string error;
+        if (!m_Application->getSystemManager().installSystems(
+            "KLS.Level." + std::to_string(m_Id), {}, {}, {}, error))
+            KLS_ERROR("Could not release level systems: {}", error);
+        else m_SystemsRegistered = false;
     }
 
     void KLS_Level::initialize()

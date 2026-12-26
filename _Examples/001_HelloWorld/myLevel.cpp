@@ -3,6 +3,7 @@
 #include <KLS_Core/KLS_ECS/_Include/KLS_ECSComponents.h>
 #include <KLS_Core/_Include/KLS_Application.h>
 #include <KLS_Core/KLS_AssetManager/_Include/KLS_Script_CPU.h>
+#include <KLS_Core/KLS_ImGui/_Include/KLS_ImGui.h>
 #include <array>
 #include <atomic>
 #include <memory>
@@ -173,7 +174,13 @@ namespace KLS
                 KLSC_Transform transform;
                 transform.m_Translation = position;
                 KLSC_Camera camera;
-                KLSC_CameraControl control;
+                KLSC_CameraControl_FreeMove control;
+                control.m_Enabled = 1;
+                control.m_Yaw = 0.0f;
+                control.m_Pitch = -0.6f;
+                control.m_MouseSensitivity = 0.0025f;
+                control.m_MoveSpeed = 40.0f;
+                control.m_FastMoveSpeed = 160.0f;
                 if (!entity.isValid() || !world->setComponent(entity, transform) ||
                     !world->setComponent(entity, camera) || !world->setComponent(entity, control))
                     return KLS_Entity{};
@@ -272,8 +279,13 @@ namespace KLS
                 cameraTransform.m_Translation = { 35.0f, 55.0f, 145.0f }; 
             }
 
-            KLS::core::KLSC_CameraControl cameraControl;
-            cameraControl.m_Enabled = m_PerformanceProfileMode ? 0u : 1u;
+            KLSC_CameraControl_FreeMove cameraControl;
+            cameraControl.m_Yaw = 0.0f;
+            cameraControl.m_Pitch = -0.6f;
+            cameraControl.m_MouseSensitivity = 0.0025f;
+            cameraControl.m_MoveSpeed = 40.0f;
+            cameraControl.m_FastMoveSpeed = 160.0f;
+            cameraControl.m_Enabled = 0; // Right-click enables interactive camera input.
             const bool cameraCreated = m_CameraEntity.isValid() && world->setComponent(m_CameraEntity, cameraTransform) &&
                 world->setComponent(m_CameraEntity, cameraComponent) && world->setComponent(m_CameraEntity, cameraControl);
             if (!cameraCreated) { KLS_ERROR("Failed to create camera entity and components"); return false; }
@@ -293,12 +305,6 @@ namespace KLS
             {
                 getApplication()->getAssetManager()->unregisterRuntimeAsset(m_RuntimeScriptAssetId);
                 m_RuntimeScriptAssetId = {};
-            }
-            if (m_Map != nullptr)
-            {
-                m_Map->cleanup();
-                delete m_Map;
-                m_Map = nullptr;
             }
             return KLS_Level::cleanup();
         }

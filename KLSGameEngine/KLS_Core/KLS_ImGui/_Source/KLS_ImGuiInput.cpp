@@ -10,7 +10,7 @@ namespace KLS
 {
     namespace core
     {
-        int KLS_AOE_ImGuiInput::toImGuiKey(KLS::core::KLS_KEYCODE key) noexcept
+        int KLS_ImGuiInput::toImGuiKey(KLS::core::KLS_KEYCODE key) noexcept
         {
             using K = KLS::core::KLS_KEYCODE;
 
@@ -94,7 +94,7 @@ namespace KLS
             }
         }
 
-        int KLS_AOE_ImGuiInput::toImGuiMouseButton(KLS::core::KLS_MOUSE_BUTTON button) noexcept
+        int KLS_ImGuiInput::toImGuiMouseButton(KLS::core::KLS_MOUSE_BUTTON button) noexcept
         {
             switch (button)
             {
@@ -107,7 +107,7 @@ namespace KLS
             }
         }
 
-        void KLS_AOE_ImGuiInput::releaseInputs(ImGuiIO& io)
+        void KLS_ImGuiInput::releaseInputs(ImGuiIO& io)
         {
             // Release all currently held keyboard keys.
             for (std::size_t key = 0; key < m_Keys.size(); ++key)
@@ -137,7 +137,7 @@ namespace KLS
             io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
         }
 
-        void KLS_AOE_ImGuiInput::handleEvent(const KLS::core::KLS_Event& event)
+        void KLS_ImGuiInput::handleEvent(const KLS::core::KLS_Event& event)
         {
             ImGuiIO& io = ImGui::GetIO();
 

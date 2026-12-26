@@ -17,6 +17,12 @@ namespace KLS::core
     public:
 		KLS_MeshDrawGroupingSystem(KLS_Application* app) : KLS_RenderPreparationSystem(app) {}
         const char* getName() const noexcept override { return "KLS Mesh Draw Grouping System"; }
+        void describeDataflow(KLS_RenderSystemDataContract& contract) const override
+        {
+            contract.require<KLS_VisibleMeshFrameItem>();
+            contract.optional<KLS_MeshPipelineAssignment>();
+            contract.produces<KLS_MeshDrawGroup>();
+        }
         bool prepareRender(const KLS_RenderFrameContext& frame, KLS_RenderData& output, std::string& error) override;
 
     private:

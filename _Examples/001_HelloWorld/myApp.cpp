@@ -1,19 +1,29 @@
 #include "myApp.h"
 #include <KLS_Core/_Include/KLS_Logger.h>
-
+#include <KLS_Core/_Include/KLS_LevelManager.h>
+#include <KLS_Core/KLS_ImGui/_Include/KLS_ImGui.h>
+#include <KLS_Core/KLS_Diagnostics/_Include/KLS_DiagnosticsImGui.h>
+#include <KLS_Core/KLS_ImGui/_Include/KLS_DiagnosticsGraphImGui.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_OffscreenDemoRenderer.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_ClearRenderer.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_DebugBoundsRenderer.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_TerrainSystem.h>
 #include <KLS_Core/KLS_Renderer/_Include/KLS_TerrainRenderer.h>
+#include <KLS_Core/KLS_Renderer/_Include/KLS_MeshVisibilitySystem.h>
 #include "myLevel.h"
+#include "HelloWorldFrameCounterSystem.h"
 #include <Windows.h>
 
+#include <algorithm>
+#include <string>
+#include <vector>
 #include <array>
 #include <cstdint>
 
 namespace
 {
+    constexpr int k_SampleLevelId = 10;
+    constexpr int k_LoadedLevelId = 11;
     class OffscreenAttachmentLoadProbe final : public KLS::core::KLS_RendererModule
     {
     public:
@@ -128,6 +138,7 @@ void myApp::initialize()
 // dual creation allows for good error handling
 bool myApp::create(KLS::core::KLS_EngineCreationParameters& params)
 {
+    KLS::core::SetDiagnosticsGraphLayoutFile("KLS_HelloWorld_PipelineGraph.json");
 	// log this activity
 	KLS_TRACE("myApp::create()");
 	if (!KLS::core::KLS_ECSWorld::registerReflectedComponentSchema<KLS::core::KLSC_HelloWorldMetadata>())
@@ -141,6 +152,7 @@ bool myApp::create(KLS::core::KLS_EngineCreationParameters& params)
     
  	KLS::core::KLS_WindowCreationParameters firstWindowParams;
     	firstWindowParams.m_WindowId = static_cast<KLS::core::KLS_WindowId>(MyAppWindowId::Main);
+		firstWindowParams.m_EventHandler = this;
 	    firstWindowParams.m_Title = m_SplitViewValidationMode ? L"KLS Engine - Split View Validation" : L"KLS Engine - Window 1";
 	    firstWindowParams.m_Width = m_SplitViewValidationMode ? 1440 : 3440;
 	    firstWindowParams.m_Height = m_SplitViewValidationMode ? 900 : 1440;
@@ -162,11 +174,13 @@ bool myApp::create(KLS::core::KLS_EngineCreationParameters& params)
 	if (m_MultiViewValidationMode && !m_SplitViewValidationMode)
 	{
 		KLS::core::KLS_WindowCreationParameters secondWindowParams;
+		secondWindowParams.m_EventHandler = this;
 		secondWindowParams.m_WindowId = static_cast<KLS::core::KLS_WindowId>(MyAppWindowId::EscapeQuits);
 		secondWindowParams.m_Title = L"KLS Engine - Multi-view validation 2";
 		KLS_CHECK(createWindow(secondWindowParams) != nullptr, "Failed to create the second validation window", false);
 
 		KLS::core::KLS_WindowCreationParameters thirdWindowParams;
+		thirdWindowParams.m_EventHandler = this;
 		thirdWindowParams.m_WindowId = static_cast<KLS::core::KLS_WindowId>(MyAppWindowId::Auxiliary);
 		thirdWindowParams.m_Title = L"KLS Engine - Multi-view validation 3";
 		KLS_CHECK(createWindow(thirdWindowParams) != nullptr, "Failed to create the third validation window", false);
@@ -185,21 +199,27 @@ bool myApp::create(KLS::core::KLS_EngineCreationParameters& params)
             m_PerformanceEntityChurn ? "enabled" : "disabled");
     }
     if (m_MultiViewValidationMode) level->enableRuntimeEntityChurn();
-    if (!level->create(this, 2, "myLevel"))
+    if (!level->create(this, k_SampleLevelId, "myLevel"))
     {
         KLS_WARN("Failed to create the level");
         level->cleanup();
         delete(level);
         return false;
     }
-	getLevelManager()->addLevel(level, true);
+	if (!getLevelManager()->addLevel(level, true))
+	{
+		KLS_ERROR("Failed to activate the HelloWorld level");
+		level->cleanup();
+		delete level;
+		return false;
+	}
 	std::string levelPersistenceError;
-	if (!m_SaveLevelFile.empty() && !getLevelManager()->saveLevelToFile(2, m_SaveLevelFile, levelPersistenceError))
+	if (!m_SaveLevelFile.empty() && !getLevelManager()->saveLevelToFile(k_SampleLevelId, m_SaveLevelFile, levelPersistenceError))
 	{
 		KLS_ERROR("Failed to save level '{}': {}", m_SaveLevelFile.string(), levelPersistenceError);
 		return false;
 	}
-	if (!m_LoadLevelFile.empty() && !getLevelManager()->loadLevelFromFile(m_LoadLevelFile, 3, true, levelPersistenceError))
+	if (!m_LoadLevelFile.empty() && !getLevelManager()->loadLevelFromFile(m_LoadLevelFile, k_LoadedLevelId, true, levelPersistenceError))
 	{
 		KLS_ERROR("Failed to load level '{}': {}", m_LoadLevelFile.string(), levelPersistenceError);
 		return false;
@@ -246,22 +266,23 @@ bool myApp::postCreate()
 	}
 	std::string boundsSystemError;
 	auto& preparationGraph = getRenderPreparationGraph();
-	if (!preparationGraph.addSystem(std::make_shared<KLS::core::KLS_DebugBoundsPreparationSystem>(),
-		KLS::core::KLS_RenderPreparationScope::SCENE, boundsSystemError, { "KLS Mesh Asset Resolve System" }))
+	auto& systems = getSystemManager();
+	if (!systems.addSystem(std::make_shared<KLS::core::KLS_DebugBoundsPreparationSystem>(),
+		KLS::core::KLS_RenderPreparationScope::SCENE, boundsSystemError))
 	{
 		KLS_ERROR("Could not register debug bounds preparation: {}", boundsSystemError);
 		return false;
 	}
-	if (!preparationGraph.requestNodeEnabled(KLS::core::KLS_RenderPreparationScope::SCENE,
+	if (!systems.requestRenderPreparationSystemEnabled(KLS::core::KLS_RenderPreparationScope::SCENE,
 		"KLS Debug Bounds Preparation", false, boundsSystemError))
 	{
 		KLS_ERROR("Could not disable debug bounds preparation by default: {}", boundsSystemError);
 		return false;
 	}
-	KLS_CHECK(getRenderPipeline().addRenderer(std::make_shared<KLS::core::KLS_DebugBoundsRenderer>(
-		*getDerivedAssets(), *getDriver(), boundsShaderGpuAssetId, boundsShaderAssetId)),
+	KLS_CHECK(systems.addSystem(std::make_shared<KLS::core::KLS_DebugBoundsRenderer>(
+		*getDerivedAssets(), *getDriver(), boundsShaderGpuAssetId, boundsShaderAssetId), boundsSystemError),
 		"Failed to register debug bounds renderer", false);
-	KLS_CHECK(getRenderPipeline().requestRendererEnabled(KLS::core::KLS_DebugBoundsRenderer::k_Name, false),
+	KLS_CHECK(systems.requestRendererEnabled(KLS::core::KLS_DebugBoundsRenderer::k_Name, false),
 		"Failed to disable debug bounds renderer by default", false);
 	if (!preparationGraph.validate(boundsSystemError))
 	{
@@ -285,26 +306,26 @@ bool myApp::postCreate()
 		return false;
 	}
 	std::string terrainSystemError;
-	if (!preparationGraph.addSystem(std::make_shared<KLS::core::KLS_TerrainInstanceSystem>(this),
+	if (!systems.addSystem(std::make_shared<KLS::core::KLS_TerrainInstanceSystem>(this),
 		KLS::core::KLS_RenderPreparationScope::SCENE, terrainSystemError) ||
-		!preparationGraph.addSystem(std::make_shared<KLS::core::KLS_TerrainVisibilityLodSystem>(),
+		!systems.addSystem(std::make_shared<KLS::core::KLS_TerrainVisibilityLodSystem>(),
 		KLS::core::KLS_RenderPreparationScope::VIEW, terrainSystemError))
 	{
 		KLS_ERROR("Could not register terrain preparation: {}", terrainSystemError);
 		return false;
 	}
-	if (!preparationGraph.requestNodeEnabled(KLS::core::KLS_RenderPreparationScope::SCENE,
+	if (!systems.requestRenderPreparationSystemEnabled(KLS::core::KLS_RenderPreparationScope::SCENE,
 		"KLS Terrain Instance System", false, terrainSystemError) ||
-		!preparationGraph.requestNodeEnabled(KLS::core::KLS_RenderPreparationScope::VIEW,
+		!systems.requestRenderPreparationSystemEnabled(KLS::core::KLS_RenderPreparationScope::VIEW,
 		"KLS Terrain Visibility and LOD", false, terrainSystemError))
 	{
 		KLS_ERROR("Could not disable terrain preparation by default: {}", terrainSystemError);
 		return false;
 	}
-	KLS_CHECK(getRenderPipeline().addRenderer(std::make_shared<KLS::core::KLS_TerrainRenderer>(
-		*getDerivedAssets(), *getDriver(), terrainShaderGpuAssetId, terrainShaderAssetId)),
+	KLS_CHECK(systems.addSystem(std::make_shared<KLS::core::KLS_TerrainRenderer>(
+		*getDerivedAssets(), *getDriver(), terrainShaderGpuAssetId, terrainShaderAssetId), terrainSystemError),
 		"Failed to register terrain renderer", false);
-	KLS_CHECK(getRenderPipeline().requestRendererEnabled(KLS::core::KLS_TerrainRenderer::k_Name, false),
+	KLS_CHECK(systems.requestRendererEnabled(KLS::core::KLS_TerrainRenderer::k_Name, false),
 		"Failed to disable terrain renderer by default", false);
 	if (!preparationGraph.validate(terrainSystemError))
 	{
@@ -317,7 +338,7 @@ bool myApp::postCreate()
 		auto* level = getLevelManager()->getActiveLevel();
 		auto* world = level != nullptr ? level->getECSWorld() : nullptr;
 		const auto targetCamera = getActiveCameraForView(m_ValidationViewIds[1]);
-		KLS::core::KLSC_CameraControl control;
+		KLS::core::KLSC_CameraControl_FreeMove control;
 		KLS_CHECK(world != nullptr && targetCamera.isValid(), "Split-view input validation has no target camera", false);
 
 /*
@@ -391,7 +412,7 @@ void myApp::postFrame(const double& elapsedtime)
         if (m_PerformanceProfileFrame == 720)
         {
             KLS_INFO("Performance profile sample complete; requesting normal shutdown");
-            if (AUTO_QUIT) requestQuit();
+            requestQuit();
         }
         return;
     }
@@ -422,11 +443,11 @@ void myApp::postFrame(const double& elapsedtime)
         if (m_FrameGraphValidationFrame == state.m_Frame)
         {
             std::string error;
-            if (!preparationGraph.requestNodeEnabled(KLS::core::KLS_RenderPreparationScope::SCENE,
+            if (!getSystemManager().requestRenderPreparationSystemEnabled(KLS::core::KLS_RenderPreparationScope::SCENE,
                     "KLS Terrain Instance System", state.m_Preparation, error) ||
-                !preparationGraph.requestNodeEnabled(KLS::core::KLS_RenderPreparationScope::VIEW,
+                !getSystemManager().requestRenderPreparationSystemEnabled(KLS::core::KLS_RenderPreparationScope::VIEW,
                     "KLS Terrain Visibility and LOD", state.m_Preparation, error) ||
-                !getRenderPipeline().requestRendererEnabled(KLS::core::KLS_TerrainRenderer::k_Name, state.m_Renderer))
+                !getSystemManager().requestRendererEnabled(KLS::core::KLS_TerrainRenderer::k_Name, state.m_Renderer))
             {
                 KLS_ERROR("Render-feature validation could not queue terrain state at frame {}: {}",
                     m_FrameGraphValidationFrame, error.empty() ? "renderer state request failed" : error);
@@ -472,7 +493,7 @@ void myApp::postFrame(const double& elapsedtime)
             return;
         }
         KLS_INFO("Multi-view validation confirmed the default level camera is assigned to all three views");
-        getLevelManager()->setNextLevelId(2);
+        getLevelManager()->setNextLevelId(k_SampleLevelId);
     }
     if (m_MultiViewValidationMode && m_FrameGraphValidationFrame == 120)
     {
@@ -501,7 +522,7 @@ void myApp::postFrame(const double& elapsedtime)
     if (m_FrameGraphValidationFrame == 150 || m_FrameGraphValidationFrame == 350)
     {
         const bool enable = m_FrameGraphValidationFrame == 350;
-        if (!getRenderPipeline().requestRendererEnabled(KLS::core::KLS_OffscreenDemoRenderer::k_Name, enable))
+        if (!getSystemManager().requestRendererEnabled(KLS::core::KLS_OffscreenDemoRenderer::k_Name, enable))
         {
             KLS_ERROR("Frame-graph validation could not {} the offscreen demo module", enable ? "enable" : "disable");
             requestQuit();
@@ -520,24 +541,17 @@ void myApp::postFrame(const double& elapsedtime)
         }
         else { KLS_INFO("Frame-graph validation queued script system {}", enable ? "enable" : "disable"); }
     }
-    if (m_FrameGraphValidationFrame == 500)
+    if (m_FrameGraphValidationFrame == 500 || m_FrameGraphValidationFrame == 501)
     {
+        const bool enabled = m_FrameGraphValidationFrame == 501;
         std::string error;
-        if (getSystemManager_Entities().requestSystemEnabled(KLS::core::KLS_SystemPhase::UPDATE,
-            "HelloWorld Rotation System", false, error))
+        if (!getSystemManager().requestSystemEnabled(KLS::core::KLS_SystemPhase::UPDATE,
+            "HelloWorld Rotation System", enabled, error) ||
+            !getSystemManager().requestRendererEnabled(KLS::core::KLS_ClearRenderer::k_Name, enabled))
         {
-            KLS_ERROR("Frame-graph validation unexpectedly allowed disabling a system with an active dependent");
-            getSystemManager_Entities().requestSystemEnabled(KLS::core::KLS_SystemPhase::UPDATE,
-                "HelloWorld Rotation System", true, error);
+            KLS_ERROR("Could not toggle dependent systems during validation: {}", error);
+            requestQuit();
         }
-        else { KLS_INFO("Frame-graph validation confirmed system dependencies block unsafe disable requests: {}", error); }
-
-        if (getRenderPipeline().requestRendererEnabled(KLS::core::KLS_ClearRenderer::k_Name, false))
-        {
-            KLS_ERROR("Frame-graph validation unexpectedly allowed disabling a renderer with an active dependent");
-            getRenderPipeline().requestRendererEnabled(KLS::core::KLS_ClearRenderer::k_Name, true);
-        }
-        else { KLS_INFO("Frame-graph validation confirmed renderer dependencies block unsafe disable requests"); }
     }
     if (m_FrameGraphValidationFrame == 250 || m_FrameGraphValidationFrame == 450)
     {
@@ -587,7 +601,7 @@ void myApp::postFrame(const double& elapsedtime)
         KLS_INFO("Render-feature validation completed all terrain preparation/renderer combinations");
         KLS_INFO("Frame-graph validation run reached its frame limit; requesting normal shutdown");
         m_CompletedFrameGraphValidation = true;
-        if (AUTO_QUIT || m_BoundedLifecycleRepeat) requestQuit();
+        requestQuit();
     }
 }
 
@@ -596,7 +610,21 @@ bool myApp::onKeyDown(const KLS::core::KLS_Event& e)
     switch (e.Keyboard.Key)
     {
     case KLS::core::KLS_KEYCODE::KEY_1:  KLS_INFO("1 pressed; requesting level #1"); getLevelManager()->setNextLevelId(1); break;
-    case KLS::core::KLS_KEYCODE::KEY_2:  KLS_INFO("2 pressed; requesting level #2"); getLevelManager()->setNextLevelId(2); break;
+    case KLS::core::KLS_KEYCODE::KEY_2:  KLS_INFO("2 pressed; requesting HelloWorld level"); getLevelManager()->setNextLevelId(k_SampleLevelId); break;
+    case KLS::core::KLS_KEYCODE::KEY_F10:
+    {
+        auto& systems = getSystemManager();
+        std::string error;
+        const bool preparation = systems.requestRenderPreparationSystemEnabled(
+            KLS::core::KLS_RenderPreparationScope::SCENE, "KLS ImGui Draw Packet System", true, error);
+        const bool renderer = systems.requestRendererEnabled("KLS ImGui Overlay Renderer", true);
+        const bool resumePreparation = systems.requestRenderPreparationSystemPaused(
+            KLS::core::KLS_RenderPreparationScope::SCENE, "KLS ImGui Draw Packet System", false, error);
+        const bool resumeRenderer = systems.requestRendererPaused("KLS ImGui Overlay Renderer", false);
+        if (!preparation || !renderer || !resumePreparation || !resumeRenderer) KLS_WARN("Could not restore ImGui: {}", error);
+        else KLS_INFO("Queued ImGui restoration at the next frame boundary");
+        break;
+    }
     case KLS::core::KLS_KEYCODE::KEY_F6:
     {
         auto& systems = getSystemManager_Entities();
@@ -611,7 +639,7 @@ bool myApp::onKeyDown(const KLS::core::KLS_Event& e)
     {
         auto& pipeline = getRenderPipeline();
         const bool enable = !pipeline.isRendererEnabled(KLS::core::KLS_OffscreenDemoRenderer::k_Name);
-        if (!pipeline.requestRendererEnabled(KLS::core::KLS_OffscreenDemoRenderer::k_Name, enable))
+        if (!getSystemManager().requestRendererEnabled(KLS::core::KLS_OffscreenDemoRenderer::k_Name, enable))
             KLS_WARN("Could not {} the offscreen renderer; it may not be registered or a dependency may be active", enable ? "enable" : "disable");
         else { KLS_INFO("Queued offscreen renderer {} for the next frame boundary", enable ? "enable" : "disable"); }
         break;
@@ -621,7 +649,7 @@ bool myApp::onKeyDown(const KLS::core::KLS_Event& e)
         auto& graph = getRenderPreparationGraph();
         const bool enable = !graph.isNodeEnabled(KLS::core::KLS_RenderPreparationScope::SCENE, "KLS Debug Bounds Preparation");
         std::string error;
-        if (!graph.requestNodeEnabled(KLS::core::KLS_RenderPreparationScope::SCENE, "KLS Debug Bounds Preparation", enable, error))
+        if (!getSystemManager().requestRenderPreparationSystemEnabled(KLS::core::KLS_RenderPreparationScope::SCENE, "KLS Debug Bounds Preparation", enable, error))
             KLS_ERROR("Could not {} debug-bounds preparation: {}", enable ? "enable" : "disable", error);
         else { KLS_INFO("Queued debug-bounds preparation {} for the next frame boundary", enable ? "enable" : "disable"); }
         break;
@@ -630,7 +658,7 @@ bool myApp::onKeyDown(const KLS::core::KLS_Event& e)
     {
         auto& pipeline = getRenderPipeline();
         const bool enable = !pipeline.isRendererEnabled(KLS::core::KLS_DebugBoundsRenderer::k_Name);
-        if (!pipeline.requestRendererEnabled(KLS::core::KLS_DebugBoundsRenderer::k_Name, enable))
+        if (!getSystemManager().requestRendererEnabled(KLS::core::KLS_DebugBoundsRenderer::k_Name, enable))
             KLS_WARN("Could not {} the debug-bounds renderer", enable ? "enable" : "disable");
         else { KLS_INFO("Queued debug-bounds renderer {} for the next frame boundary", enable ? "enable" : "disable"); }
         break;
@@ -640,8 +668,8 @@ bool myApp::onKeyDown(const KLS::core::KLS_Event& e)
         auto& graph = getRenderPreparationGraph();
         const bool enable = !graph.isNodeEnabled(KLS::core::KLS_RenderPreparationScope::SCENE, "KLS Terrain Instance System");
         std::string error;
-        if (!graph.requestNodeEnabled(KLS::core::KLS_RenderPreparationScope::SCENE, "KLS Terrain Instance System", enable, error) ||
-            !graph.requestNodeEnabled(KLS::core::KLS_RenderPreparationScope::VIEW, "KLS Terrain Visibility and LOD", enable, error))
+        if (!getSystemManager().requestRenderPreparationSystemEnabled(KLS::core::KLS_RenderPreparationScope::SCENE, "KLS Terrain Instance System", enable, error) ||
+            !getSystemManager().requestRenderPreparationSystemEnabled(KLS::core::KLS_RenderPreparationScope::VIEW, "KLS Terrain Visibility and LOD", enable, error))
             KLS_ERROR("Could not {} terrain preparation: {}", enable ? "enable" : "disable", error);
         else { KLS_INFO("Queued terrain preparation {} for the next frame boundary", enable ? "enable" : "disable"); }
         break;
@@ -650,7 +678,7 @@ bool myApp::onKeyDown(const KLS::core::KLS_Event& e)
     {
         auto& pipeline = getRenderPipeline();
         const bool enable = !pipeline.isRendererEnabled(KLS::core::KLS_TerrainRenderer::k_Name);
-        if (!pipeline.requestRendererEnabled(KLS::core::KLS_TerrainRenderer::k_Name, enable))
+        if (!getSystemManager().requestRendererEnabled(KLS::core::KLS_TerrainRenderer::k_Name, enable))
             KLS_ERROR("Could not {} the terrain renderer", enable ? "enable" : "disable");
         else { KLS_INFO("Queued terrain renderer {} for the next frame boundary", enable ? "enable" : "disable"); }
         break;
@@ -680,26 +708,256 @@ bool myApp::onKeyDown(const KLS::core::KLS_Event& e)
 	return KLS_Application::onKeyDown(e);
 }
 
+bool myApp::registerSystems(KLS::core::KLS_SystemRegistrar& registrar, std::string&)
+{
+    m_FrameCounter = std::make_shared<HelloWorldFrameCounterSystem>(this);
+    registrar.add(m_FrameCounter);
+    return true;
+}
+
 void myApp::ImGuiPreFrame(const double& elapsedtime)
 {
-    // call the base class to setup the imgui environment and prepare for the frame
     KLS_Application::ImGuiPreFrame(elapsedtime);
+    static bool systemsWindow = true, simulationWindow = true, visibilityWindow = true;
+    static bool diagnosticsWindow = false;
+    static bool performanceWindow = true, sceneWindow = false, showDemo = false, controlsWindow = true;
+    static std::string message;
+    static std::array<float, 120> frameTimes{};
+    static std::size_t frameSample = 0;
+    frameTimes[frameSample++ % frameTimes.size()] = static_cast<float>(elapsedtime * 1000.0);
 
-    static bool showDemo = false;
-
-    // draw a few test imgui windows and controls
-    ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(440.0f, 220.0f), ImGuiCond_FirstUseEver);
-    ImGui::Begin("KLS AOE - Ease of Use");
-    ImGui::TextUnformatted("KLS_AOE application host is running.");
-    ImGui::TextUnformatted("This overlay uses KLS input events and the frame-graph renderer API.");
-    ImGui::Separator();
-    ImGui::Text("Frame time: %.2f ms", elapsedtime);
-    ImGui::Checkbox("Show Dear ImGui demo", &showDemo);
-
-    bool verbose = getVerbose();
-    if (ImGui::Checkbox("Verbose", &verbose)) setVerbose(verbose);
-
-    ImGui::End();
+    if (ImGui::BeginMainMenuBar())
+    {
+        if (ImGui::BeginMenu("Windows"))
+        {
+            ImGui::MenuItem("Controls", nullptr, &controlsWindow);
+            ImGui::MenuItem("Systems and renderers", nullptr, &systemsWindow);
+            ImGui::MenuItem("Engine diagnostics", nullptr, &diagnosticsWindow);
+            ImGui::MenuItem("Simulation and levels", nullptr, &simulationWindow);
+            ImGui::MenuItem("Mesh visibility", nullptr, &visibilityWindow);
+            ImGui::MenuItem("Frame statistics", nullptr, &performanceWindow);
+            ImGui::MenuItem("ECS scene inspector", nullptr, &sceneWindow);
+            ImGui::MenuItem("Dear ImGui demo", nullptr, &showDemo);
+            ImGui::EndMenu();
+        }
+        ImGui::Text("Frame %.2f ms", elapsedtime * 1000.0);
+        ImGui::EndMainMenuBar();
+    }
+    if (controlsWindow)
+    {
+        ImGui::SetNextWindowPos(ImVec2(20, 40), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("HelloWorld controls", &controlsWindow))
+        {
+            ImGui::TextUnformatted("Right-click the scene to toggle camera control.");
+            ImGui::TextUnformatted("WASD move, Q/E vertical, Shift accelerate.");
+            ImGui::TextUnformatted("F10 restores the ImGui renderer and draw packet system.");
+            ImGui::TextUnformatted("F4/F5 terrain, F6 scripts, F7 offscreen, F8/F9 debug bounds.");
+            bool verbose = getVerbose();
+            if (ImGui::Checkbox("Verbose profiling", &verbose)) setVerbose(verbose);
+        }
+        ImGui::End();
+    }
+    if (simulationWindow)
+    {
+        ImGui::SetNextWindowPos(ImVec2(20, 190), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Simulation and levels", &simulationWindow))
+        {
+            bool paused = isSimulationPaused();
+            if (ImGui::Checkbox("Pause simulation", &paused)) requestSimulationPaused(paused);
+            ImGui::BeginDisabled(!isSimulationPaused());
+            if (ImGui::Button("Step one tick")) requestSimulationStep();
+            ImGui::EndDisabled();
+            auto* levels = getLevelManager();
+            if (levels)
+            {
+                ImGui::Text("Active level: %d", levels->getActiveLevelId());
+                if (ImGui::Button("Default level")) levels->setNextLevelId(KLS_ID_DEFAULTLEVEL);
+                ImGui::SameLine();
+                if (ImGui::Button("HelloWorld level")) levels->setNextLevelId(k_SampleLevelId);
+            }
+            if (m_FrameCounter) ImGui::Text("Counter updates: %llu",
+                static_cast<unsigned long long>(m_FrameCounter->getFrames()));
+            auto& manager = getSystemManager();
+            const bool registered = static_cast<bool>(manager.getSystemHandle("HelloWorld Frame Counter"));
+            if (registered)
+            {
+                if (ImGui::Button("Remove counter system"))
+                    manager.requestRemoveSystem(KLS::core::KLS_SystemPhase::UPDATE, "HelloWorld Frame Counter");
+            }
+            else if (ImGui::Button("Add counter system") && m_FrameCounter)
+                manager.requestAddSystem(m_FrameCounter, KLS::core::KLS_SystemPhase::UPDATE);
+        }
+        ImGui::End();
+    }
+    if (visibilityWindow)
+    {
+        ImGui::SetNextWindowPos(ImVec2(20, 390), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Mesh visibility", &visibilityWindow))
+        {
+            using namespace KLS::core;
+            auto* visibility = getRenderPreparationGraph().findSystem<KLS_MeshVisibilitySystem>(
+                KLS_RenderPreparationScope::VIEW, KLS_MeshVisibilitySystem::kSystemName);
+            if (visibility)
+            {
+                static float distance = 2000.0f;
+                int mode = static_cast<int>(visibility->getMode());
+                const char* modes[]{ "None", "Distance", "Frustum", "Distance and frustum" };
+                if (ImGui::Combo("Strategy", &mode, modes, 4))
+                    visibility->requestMode(static_cast<KLS_MeshVisibilityMode>(mode), distance);
+                if (ImGui::InputFloat("Distance", &distance) && distance > 0.0f)
+                    visibility->requestMode(static_cast<KLS_MeshVisibilityMode>(mode), distance);
+                ImGui::TextWrapped("Disabling the visibility system selects the no-cull fallback.");
+            }
+            else ImGui::TextUnformatted("Visibility system is not registered.");
+        }
+        ImGui::End();
+    }
+    if (performanceWindow)
+    {
+        ImGui::SetNextWindowPos(ImVec2(20, 560), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Frame statistics", &performanceWindow))
+        {
+            ImGui::PlotLines("Frame ms", frameTimes.data(), static_cast<int>(frameTimes.size()),
+                static_cast<int>(frameSample % frameTimes.size()), nullptr, 0.0f, 50.0f, ImVec2(260, 60));
+            auto& pipeline = getRenderPipeline();
+            ImGui::Text("Renderers: %zu registered, %zu scheduled", pipeline.rendererCount(), pipeline.enabledRendererCount());
+            ImGui::Text("Pipeline revision: %llu", static_cast<unsigned long long>(pipeline.topologyVersion()));
+            ImGui::Text("Preparation: %zu scene, %zu view",
+                getRenderPreparationGraph().nodeCount(KLS::core::KLS_RenderPreparationScope::SCENE),
+                getRenderPreparationGraph().nodeCount(KLS::core::KLS_RenderPreparationScope::VIEW));
+        }
+        ImGui::End();
+    }
+    if (sceneWindow)
+    {
+        using namespace KLS::core;
+        ImGui::SetNextWindowSize(ImVec2(460, 420), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("ECS scene inspector", &sceneWindow))
+        {
+            static KLS_Entity selected;
+            static unsigned int testId = 0;
+            auto* level = getLevelManager() ? getLevelManager()->getActiveLevel() : nullptr;
+            auto* world = level ? level->getECSWorld() : nullptr;
+            if (!world) ImGui::TextUnformatted("No active world.");
+            else
+            {
+                if (!world->isAlive(selected)) selected = {};
+                ImGui::Text("Entities: %zu", world->getEntityCount());
+                if (ImGui::Button("Create test entity"))
+                {
+                    const std::string name = "HelloWorld test entity " + std::to_string(++testId);
+                    selected = world->createEntityWithComponents(name, KLSC_Transform{});
+                }
+                std::string selectedName;
+                if (selected && world->getEntityName(selected, selectedName))
+                {
+                    ImGui::SameLine();
+                    if (selectedName.rfind("HelloWorld test entity ", 0) == 0 && ImGui::Button("Delete test entity"))
+                    { world->destroyEntity(selected); selected = {}; selectedName.clear(); }
+                }
+                const auto entities = world->getEntities();
+                if (ImGui::BeginChild("Entity list", ImVec2(0, 170), true))
+                {
+                    ImGuiListClipper clipper;
+                    clipper.Begin(static_cast<int>(entities.size()));
+                    while (clipper.Step())
+                    {
+                        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                        {
+                            const auto entity = entities[static_cast<std::size_t>(i)];
+                            std::string name;
+                            if (!world->getEntityName(entity, name) || name.empty()) name = "Unnamed entity";
+                            ImGui::PushID(i);
+                            if (ImGui::Selectable(name.c_str(), entity == selected)) selected = entity;
+                            ImGui::PopID();
+                        }
+                    }
+                }
+                ImGui::EndChild();
+                if (selected)
+                {
+                    ImGui::TextWrapped("Selected: %s", selectedName.c_str());
+                    for (const auto& component : world->getEntityComponents(selected))
+                        ImGui::BulletText("%s", component.m_Name.c_str());
+                    KLSC_Transform transform;
+                    if (world->getComponent(selected, transform) &&
+                        ImGui::DragFloat3("Translation", transform.m_Translation.data(), 0.1f))
+                        world->setComponent(selected, transform);
+                }
+            }
+        }
+        ImGui::End();
+    }
+    if (systemsWindow)
+    {
+        using namespace KLS::core;
+        using Kind = KLS_RegisteredSystemKind;
+        auto& manager = getSystemManager();
+        ImGui::SetNextWindowPos(ImVec2(450, 40), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(560, 570), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Systems and renderers", &systemsWindow))
+        {
+            ImGui::TextWrapped("Enabled and paused requests commit at the next frame boundary. Waiting systems resume when inputs return.");
+            if (!message.empty()) ImGui::TextWrapped("%s", message.c_str());
+            const auto entries = manager.getRegisteredSystems();
+            constexpr const char* headings[]{ "Simulation", "Scene preparation", "View preparation", "Renderers" };
+            for (int group = 0; group < 4; ++group)
+            {
+                if (!ImGui::CollapsingHeader(headings[group], ImGuiTreeNodeFlags_DefaultOpen)) continue;
+                if (!ImGui::BeginTable(headings[group], 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) continue;
+                ImGui::TableSetupColumn("Enabled", ImGuiTableColumnFlags_WidthFixed, 62);
+                ImGui::TableSetupColumn("Paused", ImGuiTableColumnFlags_WidthFixed, 58);
+                ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 66);
+                ImGui::TableSetupColumn("System");
+                ImGui::TableHeadersRow();
+                for (const auto& entry : entries)
+                {
+                    if (static_cast<int>(entry.m_Kind) != group) continue;
+                    ImGui::PushID(entry.m_Name.c_str());
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    bool enabled = entry.m_Enabled;
+                    std::string error;
+                    if (ImGui::Checkbox("##enabled", &enabled))
+                    {
+                        bool ok = false;
+                        if (entry.m_Kind == Kind::SIMULATION)
+                            ok = manager.requestSystemEnabled(entry.m_Phase, entry.m_Name, enabled, error);
+                        else if (entry.m_Kind == Kind::RENDERER)
+                            ok = manager.requestRendererEnabled(entry.m_Name, enabled);
+                        else
+                            ok = manager.requestRenderPreparationSystemEnabled(
+                                entry.m_Kind == Kind::SCENE_PREPARATION ? KLS_RenderPreparationScope::SCENE : KLS_RenderPreparationScope::VIEW,
+                                entry.m_Name, enabled, error);
+                        message = ok ? "Enabled state queued." : (error.empty() ? "Request rejected." : error);
+                    }
+                    ImGui::TableSetColumnIndex(1);
+                    bool paused = entry.m_Paused;
+                    if (ImGui::Checkbox("##paused", &paused))
+                    {
+                        bool ok = false;
+                        if (entry.m_Kind == Kind::SIMULATION)
+                            ok = manager.requestSystemPaused(entry.m_Phase, entry.m_Name, paused, error);
+                        else if (entry.m_Kind == Kind::RENDERER)
+                            ok = manager.requestRendererPaused(entry.m_Name, paused);
+                        else
+                            ok = manager.requestRenderPreparationSystemPaused(
+                                entry.m_Kind == Kind::SCENE_PREPARATION ? KLS_RenderPreparationScope::SCENE : KLS_RenderPreparationScope::VIEW,
+                                entry.m_Name, paused, error);
+                        message = ok ? "Pause state queued." : (error.empty() ? "Request rejected." : error);
+                    }
+                    ImGui::TableSetColumnIndex(2);
+                    ImGui::TextUnformatted(!entry.m_Enabled ? "Off" : entry.m_Paused ? "Paused" : entry.m_Ready ? "Ready" : "Waiting");
+                    ImGui::TableSetColumnIndex(3);
+                    ImGui::TextUnformatted(entry.m_Name.c_str());
+                    if (!entry.m_Owner.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", entry.m_Owner.c_str());
+                    ImGui::PopID();
+                }
+                ImGui::EndTable();
+            }
+        }
+        ImGui::End();
+    }
+    KLS::core::DrawDiagnosticsImGui(getDiagnostics(), &diagnosticsWindow, &getSystemManager());
     if (showDemo) ImGui::ShowDemoWindow(&showDemo);
 }

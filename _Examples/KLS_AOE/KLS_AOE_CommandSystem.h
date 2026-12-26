@@ -53,7 +53,11 @@ namespace KLS::core
         float DistanceMeters(const KLSC_Transform&, const KLSC_Transform&) const;
         KLS_Entity FindNearestHostile(KLS_Entity, uint8_t, float) const;
         uint8_t GetOwnerId(KLS_Entity) const; bool IsHostile(KLS_Entity, KLS_Entity) const;
-        void UpdateProduction(float); void SweepDeadEntities();
+        void ProcessCommands();
+        void AdvanceCommandStacks();
+        void UpdateUnits(float);
+        void UpdateProduction(float);
+        void SweepDeadEntities();
         static constexpr float k_SiteScaleFraction = 0.2f, k_ConstructStartFraction = 0.2f;
         static void WriteBuildingVisualScale(KLSC_Building&, KLSC_Transform&, KLSC_TransformOffset&, const KLS_BuildingDef&);
     private:
@@ -63,7 +67,7 @@ namespace KLS::core
         SpawnUnitCallback m_SpawnUnitCallback; std::vector<KLS_Command> m_CommandQueue;
         float SampleTerrainHeight(float, float) const; bool IsSpawnCellBlocked(const KLS::KLS_AABB&, KLS_Entity) const;
         KLS::KLS_WorldPos FindNearestFreeApproach(const KLS::KLS_WorldPos&, int32_t, KLS_Entity) const;
-        void ProcessCommands(); void AdvanceCommandStacks(); void UpdateUnits(float); void BeginOrder(KLS_Entity, KLSC_UnitCommand&, const KLS_UnitOrder&);
+        void BeginOrder(KLS_Entity, KLSC_UnitCommand&, const KLS_UnitOrder&);
         void UpdateOrder(KLS_Entity, KLSC_UnitCommand&, float); void UpdateIdle(KLS_Entity, KLSC_UnitCommand&);
         void UpdateMove(KLS_Entity, KLSC_UnitCommand&, const KLSC_Unit&, const KLSC_Transform&, float);
         void UpdateAttack(KLS_Entity, KLSC_UnitCommand&, const KLSC_Unit&, const KLSC_Transform&, float);

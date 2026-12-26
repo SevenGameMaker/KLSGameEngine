@@ -14,7 +14,7 @@ namespace KLS
 	namespace core
 	{
 		// Owns copied ImGui data until the corresponding frame-graph pass executes.
-		class KLS_AOE_ImGuiDrawPacket final
+		class KLS_ImGuiDrawPacket final
 		{
 		public:
 			using TextureResolver = std::function<std::shared_ptr<const KLS::core::KLS_ResourceSetResource>(ImTextureID)>;

@@ -118,11 +118,14 @@ namespace KLS::core
         std::string& error)
     {
         error.clear();
-        const auto meshItems = output.get<KLS_MeshRenderItem>();
+        const auto candidates = output.get<KLS_VisibleMeshCullCandidate>();
+        const std::size_t firstResolvedItem = output.count<KLS_MeshGPUFrameItem>();
         std::size_t resolvedCount = 0;
         m_FrameMeshes.clear();
-        for (const KLS_MeshRenderItem& item : meshItems)
+        for (const KLS_VisibleMeshCullCandidate& candidate : candidates)
         {
+            if (candidate.m_Item == nullptr) continue;
+            const KLS_MeshRenderItem& item = candidate.m_Item->m_Source;
             if (!item.m_MeshAsset.isValid()) { continue; }
 
             auto found = m_FrameMeshes.find(item.m_MeshAsset);
@@ -184,11 +187,15 @@ namespace KLS::core
             }
             else ++cached;
         }
-        if (!m_HasReportedResolution || resolvedCount != m_LastReportedResolvedCount || meshItems.size() != m_LastReportedSourceCount)
+        const auto resolvedItems = output.get<KLS_MeshGPUFrameItem>();
+        for (std::size_t index = firstResolvedItem; index < resolvedItems.size(); ++index)
+            output.emplace<KLS_VisibleMeshFrameItem>(resolvedItems[index]);
+
+        if (!m_HasReportedResolution || resolvedCount != m_LastReportedResolvedCount || candidates.size() != m_LastReportedSourceCount)
         {
-            KLS_INFO("Mesh asset resolution retained {}/{} ready GPU meshes for rendering", resolvedCount, meshItems.size());
+            KLS_INFO("Mesh asset resolution retained {}/{} ready GPU meshes for rendering", resolvedCount, candidates.size());
             m_LastReportedResolvedCount = resolvedCount;
-            m_LastReportedSourceCount = meshItems.size();
+            m_LastReportedSourceCount = candidates.size();
             m_HasReportedResolution = true;
         }
         return true;

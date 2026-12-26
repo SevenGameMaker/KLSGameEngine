@@ -26,6 +26,8 @@ endfunction()
 # dependency is downloaded, installed, or updated by CMake.
 set(KLS_EXT_NLOHMANN "${KLS_EXTERNALS_ROOT}/nlohmann")
 set(KLS_EXT_IMGUI "${KLS_EXTERNALS_ROOT}/imgui/imgui")
+set(KLS_EXT_NODE_EDITOR "${KLS_EXTERNALS_ROOT}/ImGui-Node-editor/imgui-node-editor-master" CACHE PATH
+    "Dear ImGui Node Editor source directory")
 set(KLS_EXT_FLECS "${KLS_EXTERNALS_ROOT}/flecs/flecs-master/include")
 set(KLS_EXT_MESHOPTIMIZER "${KLS_EXTERNALS_ROOT}/meshoptimizer/src")
 set(KLS_EXT_ASSIMP "${KLS_EXTERNALS_ROOT}/assimp-master/include")
@@ -101,6 +103,11 @@ target_include_directories(External_ImGui SYSTEM INTERFACE
     "${KLS_EXT_IMGUI}"
 )
 add_library(External::ImGui ALIAS External_ImGui)
+
+kls_require_file("${KLS_EXT_NODE_EDITOR}/imgui_node_editor.h" "Dear ImGui Node Editor header")
+add_library(External_ImGuiNodeEditor INTERFACE)
+target_include_directories(External_ImGuiNodeEditor SYSTEM INTERFACE "${KLS_EXT_NODE_EDITOR}")
+add_library(External::ImGuiNodeEditor ALIAS External_ImGuiNodeEditor)
 
 add_library(External_Flecs INTERFACE)
 target_include_directories(External_Flecs SYSTEM INTERFACE

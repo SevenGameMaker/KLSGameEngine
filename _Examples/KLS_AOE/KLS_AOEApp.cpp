@@ -1,5 +1,6 @@
 #include "KLS_AOEApp.h"
 #include <KLS_Core/_Include/KLS_Logger.h>
+#include <KLS_Core/KLS_ImGui/_Include/KLS_DiagnosticsGraphImGui.h>
 #include <KLS_Core/_Include/KLS_LevelManager.h>
 #include <KLS_Core/_Include/KLS_Level.h>
 
@@ -17,11 +18,15 @@ namespace KLS::aoe
     void KLS_AOEApp::ImGuiPreFrame(const double& elapsedtime)
     {
         KLS_Application::ImGuiPreFrame(elapsedtime);
+        m_SystemsPanel.draw(*this);
     }
 
     bool KLS_AOEApp::create(KLS::core::KLS_EngineCreationParameters& params)
     {
+        KLS::core::SetDiagnosticsGraphLayoutFile("KLS_AOE_PipelineGraph.json");
         if (!KLS::core::KLS_Application::create(params)) return KLS_FAILURE;
+
+        if (!getSystemManager().setFixedStepSeconds(0.05)) return KLS_FAILURE;
 
         SetGameDatabase(std::make_unique<KLS::core::KLS_GameDatabase>());
 
@@ -95,6 +100,22 @@ namespace KLS::aoe
     {
         switch (e.Keyboard.Key)
         {
+        case KLS::core::KLS_KEYCODE::KEY_F8:
+            m_SystemsPanel.toggleDiagnostics(); break;
+        case KLS::core::KLS_KEYCODE::KEY_F9:
+            m_SystemsPanel.toggle(); break;
+        case KLS::core::KLS_KEYCODE::KEY_F10:
+        {
+            auto& systems = getSystemManager();
+            std::string error;
+            systems.requestRenderPreparationSystemEnabled(KLS::core::KLS_RenderPreparationScope::SCENE,
+                "KLS ImGui Draw Packet System", true, error);
+            systems.requestRenderPreparationSystemPaused(KLS::core::KLS_RenderPreparationScope::SCENE,
+                "KLS ImGui Draw Packet System", false, error);
+            systems.requestRendererEnabled("KLS ImGui Overlay Renderer", true);
+            systems.requestRendererPaused("KLS ImGui Overlay Renderer", false);
+            break;
+        }
         case KLS::core::KLS_KEYCODE::KEY_ESCAPE:
             getLevelManager()->setNextLevelId(KLS_ID_MAINMENU); break;
         case KLS::core::KLS_KEYCODE::KEY_TAB:
